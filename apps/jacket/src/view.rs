@@ -9,13 +9,16 @@ mod cover_controls;
 mod destination;
 mod downloads;
 pub(crate) mod focus_button;
+mod modal;
 mod opening;
 mod options;
 mod preferences;
 mod preview;
 mod receipt;
 mod shell;
+mod shortcuts;
 mod song;
 mod workspace;
 
+pub(crate) use components::{duration, track_count};
 pub use shell::view;

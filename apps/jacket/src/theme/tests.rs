@@ -172,3 +172,21 @@ fn bundled_examples_follow_the_shared_theme_format() {
         ResolvedTheme::parse(source, 0).expect("bundled example");
     }
 }
+
+#[test]
+fn built_in_filters_and_download_states_stay_legible() {
+    for preset in Preset::ALL {
+        let resolved = ResolvedTheme::preset(preset, 1);
+        let colors = resolved.colors;
+        assert!(
+            super::contrast(colors.accent, resolved.derived.selection_fill) >= 4.5,
+            "{preset} selected filter"
+        );
+        for status in [colors.success, colors.warning, colors.danger] {
+            assert!(
+                super::contrast(status, colors.panel) >= 4.5,
+                "{preset} status {status:?}"
+            );
+        }
+    }
+}

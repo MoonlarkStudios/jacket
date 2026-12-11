@@ -1,4 +1,4 @@
-use super::{catalog_search, components, focus_button};
+use super::{catalog_search, components, focus_button, workspace};
 use crate::app::{
     artist_credit_id, edition_id, App, CatalogAction as Action, CatalogPending, Message,
     CATALOG_SCROLL_ID,
@@ -15,7 +15,6 @@ use jacket_desktop::youtube_music::AlbumPage;
 use std::time::Duration;
 
 const BROWSE_WIDTH: f32 = 1280.0;
-pub(super) const ALBUM_PAGE_WIDTH: f32 = 910.0;
 
 pub(super) fn view(app: &App, compact: bool) -> Element<'_, Message> {
     let p = app.presentation();
@@ -23,42 +22,63 @@ pub(super) fn view(app: &App, compact: bool) -> Element<'_, Message> {
     if let Some(album) = catalog.album() {
         return album_view(app, album, compact);
     }
-    let content_width = BROWSE_WIDTH;
     let edge = if compact { 18 } else { 32 };
-    let compact_search = compact && catalog.search_home();
-    let header_padding = [if compact_search { 12 } else { 20 }, edge];
-    let body_padding = [if compact_search { 14 } else { 18 }, edge];
+    // Keep the same input in the widget tree as the first results arrive.
+    // Replacing it here would drop focus and the current text selection.
+    let landing = catalog.search_home() && (catalog.searched.is_empty() || catalog.link_input());
     let mut layout = column![].height(Length::Fill);
     if catalog.search_home() {
-        layout = layout.push(page_header(
-            app,
-            search_header(app, compact_search),
-            header_padding,
-            content_width,
-        ));
+        let header = container(search_header(app, compact, landing))
+            .padding([if compact { 12 } else { 18 }, edge])
+            .width(Length::Fill)
+            .max_width(if landing { 740.0 } else { BROWSE_WIDTH });
+        layout = layout.push(
+            container(header)
+                .center_x(Length::Fill)
+                .center_y(if landing {
+                    Length::Fill
+                } else {
+                    Length::Shrink
+                }),
+        );
     }
-    let body: Element<'_, Message> =
-        responsive(move |size| catalog_search::view(app, compact, size.width))
-            .height(Length::Shrink)
-            .into();
-    layout = layout.push(
-        scrollable(
-            container(
-                container(body)
-                    .padding(body_padding)
-                    .width(Length::Fill)
-                    .max_width(content_width),
+    let search_failed = !landing
+        && catalog.search_home()
+        && catalog.hits().is_empty()
+        && catalog.error.is_some()
+        && catalog.pending.is_none()
+        && !catalog.confirm_replace;
+    if search_failed {
+        layout = layout.push(search_error(app));
+    } else if !landing {
+        if catalog.search_home() {
+            layout = layout.push(rule::horizontal(1).style(p.line()));
+        }
+        let body: Element<'_, Message> =
+            responsive(move |size| catalog_search::view(app, compact, size.width))
+                .height(Length::Shrink)
+                .into();
+        layout = layout.push(
+            scrollable(
+                container(
+                    container(body)
+                        .padding([if compact { 14 } else { 20 }, edge])
+                        .width(Length::Fill)
+                        .max_width(BROWSE_WIDTH),
+                )
+                .center_x(Length::Fill),
             )
-            .center_x(Length::Fill),
-        )
-        .id(CATALOG_SCROLL_ID)
-        .on_scroll(|viewport| Message::Catalog(Action::Scrolled(viewport.absolute_offset().y)))
-        .height(Length::Fill)
-        .width(Length::Fill)
-        .style(p.scrollbar())
-        .direction(style::scroll_direction()),
-    );
-    if (catalog.error.is_some() && !(catalog.search_home() && catalog.link_input()))
+            .id(CATALOG_SCROLL_ID)
+            .on_scroll(|viewport| Message::Catalog(Action::Scrolled(viewport.absolute_offset().y)))
+            .height(Length::Fill)
+            .width(Length::Fill)
+            .style(p.scrollbar())
+            .direction(style::scroll_direction()),
+        );
+    }
+    if (catalog.error.is_some()
+        && !search_failed
+        && !(catalog.search_home() && catalog.link_input()))
         || catalog.pending.is_some()
         || catalog.confirm_replace
     {
@@ -66,7 +86,7 @@ pub(super) fn view(app: &App, compact: bool) -> Element<'_, Message> {
             container(
                 container(status(app))
                     .width(Length::Fill)
-                    .max_width(content_width),
+                    .max_width(BROWSE_WIDTH),
             )
             .padding([10, edge])
             .center_x(Length::Fill)
@@ -74,6 +94,45 @@ pub(super) fn view(app: &App, compact: bool) -> Element<'_, Message> {
         );
     }
     layout.into()
+}
+
+fn search_error(app: &App) -> Element<'_, Message> {
+    let p = app.presentation();
+    let available = app.desktop.is_some() && app.catalog.search_terms().is_some();
+    let body = column![
+        icons::view(Icon::Info, p.colors.warning, 32.0),
+        text("Couldn’t load results")
+            .size(22)
+            .font(style::semibold()),
+        text(app.catalog.error.as_deref().unwrap_or_default())
+            .size(14)
+            .color(p.colors.text_muted)
+            .align_x(Alignment::Center)
+            .wrapping(text::Wrapping::WordOrGlyph),
+        row![
+            action(
+                app,
+                "retry-search",
+                "Try again",
+                Action::Search,
+                available && !app.busy(),
+                true
+            ),
+            action(
+                app,
+                "search-in-browser",
+                "Search in browser",
+                Action::OpenInBrowser,
+                available,
+                false
+            ),
+        ]
+        .spacing(10),
+    ]
+    .spacing(14)
+    .max_width(480)
+    .align_x(Alignment::Center);
+    container(body).padding(24).center(Length::Fill).into()
 }
 
 fn album_view<'a>(app: &'a App, album: &'a AlbumPage, compact: bool) -> Element<'a, Message> {
@@ -102,7 +161,7 @@ fn album_view<'a>(app: &'a App, album: &'a AlbumPage, compact: bool) -> Element<
             },
             edge,
         ],
-        ALBUM_PAGE_WIDTH,
+        workspace::COLLECTION_WIDTH,
     );
     let mut content = column![]
         .spacing(8)
@@ -113,6 +172,7 @@ fn album_view<'a>(app: &'a App, album: &'a AlbumPage, compact: bool) -> Element<
             content = content.push(
                 container(
                     scrollable(other_editions(app))
+                        .id("editions")
                         .height(Length::Shrink)
                         .style(p.scrollbar()),
                 )
@@ -131,7 +191,7 @@ fn album_view<'a>(app: &'a App, album: &'a AlbumPage, compact: bool) -> Element<
     let body = container(
         container(content.push(tracks))
             .padding([8, edge])
-            .max_width(ALBUM_PAGE_WIDTH)
+            .max_width(workspace::COLLECTION_WIDTH)
             .width(Length::Fill),
     )
     .center_x(Length::Fill)
@@ -175,16 +235,31 @@ fn page_header<'a>(
     .into()
 }
 
-fn search_header(app: &App, compact: bool) -> Element<'_, Message> {
+fn search_header(app: &App, compact: bool, landing: bool) -> Element<'_, Message> {
+    let p = app.presentation();
     let catalog = &app.catalog;
-    let mut heading = row![text("Find music")
-        .size(27)
-        .font(style::semibold())
-        .width(Length::Fill)]
-    .spacing(10)
-    .align_y(Alignment::Center);
+    let intro: Element<'_, Message> = if landing {
+        column![
+            components::record(compact),
+            text("Find music")
+                .size(if compact { 32 } else { 40 })
+                .font(style::semibold()),
+            text("Search YouTube Music or paste a link to a song, album or playlist.")
+                .align_x(Alignment::Center)
+                .size(if compact { 14 } else { 16 })
+                .color(p.colors.text_muted),
+            space().height(if compact { 6 } else { 12 }),
+        ]
+        .spacing(10)
+        .align_x(Alignment::Center)
+        .width(Length::Fill)
+        .into()
+    } else {
+        space().into()
+    };
+    let mut filters = row![catalog_search::filters(app)].align_y(Alignment::Center);
     if app.review.is_some() || app.result.is_some() {
-        heading = heading.push(action(
+        filters = filters.push(space::horizontal()).push(action(
             app,
             "return-to-review",
             "Back to review",
@@ -193,19 +268,34 @@ fn search_header(app: &App, compact: bool) -> Element<'_, Message> {
             false,
         ));
     }
-
-    let mut header = column![heading, search_field(app)].spacing(if compact { 10 } else { 14 });
+    let mut header = column![intro, search_field(app, landing)].align_x(if landing {
+        Alignment::Center
+    } else {
+        Alignment::Start
+    });
     if let Some(error) = catalog.error.as_deref().filter(|_| catalog.link_input()) {
-        header = header.push(text(error).size(13).color(app.presentation().colors.danger));
+        header = header.push(text(error).size(13).color(p.colors.danger));
     }
-    header.push(catalog_search::filters(app)).into()
+    header = header
+        .push(space().height(if landing { 18 } else { 12 }))
+        .push(filters);
+    if app.desktop.is_none() && !app.example && !app.loading {
+        header = header.push(components::action(
+            p,
+            "retry-startup",
+            "Retry startup",
+            (!app.busy()).then_some(Message::RetryStartup),
+            components::Emphasis::Secondary,
+        ));
+    }
+    header.into()
 }
 
-fn search_field(app: &App) -> Element<'_, Message> {
-    const INSET: f32 = 6.0;
+fn search_field(app: &App, landing: bool) -> Element<'_, Message> {
+    const INSET: f32 = 10.0;
     const GAP: f32 = 4.0;
     const CLEAR_WIDTH: f32 = 32.0;
-    const OPEN_WIDTH: f32 = 104.0;
+    const OPEN_WIDTH: f32 = 94.0;
 
     let p = app.presentation();
     let catalog = &app.catalog;
@@ -230,11 +320,27 @@ fn search_field(app: &App) -> Element<'_, Message> {
     let submit = can_submit.then(|| Message::Catalog(Action::Submit(catalog.query.clone())));
 
     let mut controls = row![].spacing(GAP).align_y(Alignment::Center);
-    let mut right = 13.0;
+    let mut right = INSET + 4.0;
+    if !show_clear {
+        let shortcut = if cfg!(target_os = "macos") {
+            "⌘ K"
+        } else {
+            "Ctrl K"
+        };
+        controls = controls.push(
+            container(text(shortcut).size(12).color(p.colors.text_muted))
+                .padding([4, 8])
+                .style(move |_| container::Style {
+                    border: iced::border::rounded(5),
+                    ..p.surface(p.colors.raised)
+                }),
+        );
+        right += 56.0;
+    }
     if show_open {
         controls = controls.push(focus_button::wrap_inset(
             "open-search-link",
-            button(text("Open link ↵").size(13).width(Length::Fill).center())
+            button(text("Open link").size(13).width(Length::Fill).center())
                 .width(OPEN_WIDTH)
                 .padding([8, 6])
                 .style(p.primary()),
@@ -265,24 +371,29 @@ fn search_field(app: &App) -> Element<'_, Message> {
         );
         right += CLEAR_WIDTH;
     }
-    let input = text_input("Search music or paste a YouTube link", &catalog.query)
+    let input = text_input("Artist, album, song or YouTube link", &catalog.query)
         .id("album-search")
         .on_input_maybe(editing.then_some(|query| Message::Catalog(Action::Query(query))))
         .on_submit_maybe(submit)
         .size(16)
         .padding(Padding {
-            top: 11.0,
-            bottom: 11.0,
-            left: 38.0,
+            top: if landing { 16.0 } else { 12.0 },
+            bottom: if landing { 16.0 } else { 12.0 },
+            left: 46.0,
             right,
         })
-        .style(p.input());
+        .style(move |theme, status| {
+            let mut style = p.input()(theme, status);
+            style.background = p.colors.panel.into();
+            style.border.radius = 12.0.into();
+            style
+        });
     let adornments = container(
         row![
             icons::view(
                 if link_input { Icon::Link } else { Icon::Search },
                 p.colors.text_muted,
-                17.0,
+                21.0,
             ),
             space::horizontal(),
             controls,
@@ -290,7 +401,7 @@ fn search_field(app: &App) -> Element<'_, Message> {
         .align_y(Alignment::Center),
     )
     .padding(Padding {
-        left: 13.0,
+        left: 15.0,
         right: INSET,
         ..Padding::ZERO
     })
@@ -308,11 +419,7 @@ fn album_header<'a>(app: &'a App, page: &'a AlbumPage, compact: bool) -> Element
     if let Some(year) = review.map_or(album.album_release_year, |review| review.preferences.year) {
         details.push(year.to_string());
     }
-    details.push(if count == 1 {
-        "1 track".into()
-    } else {
-        format!("{count} tracks")
-    });
+    details.push(components::track_count(count));
     if let Some(seconds) = album
         .tracks
         .iter()
@@ -335,92 +442,53 @@ fn album_header<'a>(app: &'a App, page: &'a AlbumPage, compact: bool) -> Element
             cover_size,
         )
     };
-    let actions: Element<'_, Message> = if reviewing {
-        let mut actions = row![
-            focus_button::wrap(
-                "collection-edit-album",
-                button("Edit shared tags")
-                    .padding([7, 10])
-                    .style(p.secondary()),
-                idle.then_some(Message::OpenEditor(crate::editor::Kind::Album)),
-                p.colors.accent,
-            ),
-            super::cover_controls::edit_button(app),
-        ]
-        .spacing(7);
-        if let Some(review) = &app.review {
-            actions = actions.push(focus_button::wrap(
-                "collection-tag-mode",
-                button(
-                    if review.preferences.mode == audio_engine::CollectionMode::Album {
-                        "Use individual tags"
+    let actions: Element<'_, Message> =
+        if let Some(review) = app.review.as_ref().filter(|_| reviewing) {
+            if app.panel.review_tool() {
+                space().into()
+            } else {
+                workspace::collection_actions(app, review)
+            }
+        } else {
+            let mut actions = row![
+                action(
+                    app,
+                    "review-album",
+                    "Review & queue",
+                    Action::Review,
+                    idle,
+                    true
+                ),
+                action(
+                    app,
+                    "toggle-editions",
+                    if app.catalog.edition_shelf().is_some_and(|shelf| shelf.open) {
+                        "Hide editions"
                     } else {
-                        "Use shared album tags"
+                        "Other editions"
                     },
-                )
-                .padding([7, 10])
-                .style(p.quiet()),
-                idle.then_some(Message::Mode(
-                    if review.preferences.mode == audio_engine::CollectionMode::Album {
-                        crate::settings::ModeChoice::Collection
-                    } else {
-                        crate::settings::ModeChoice::Album
-                    },
-                )),
-                p.colors.accent,
-            ));
-        }
-        if !album.warnings.is_empty() {
-            actions = actions.push(
-                button("Source notes")
-                    .padding([7, 10])
-                    .style(p.quiet())
-                    .on_press_maybe(
-                        idle.then_some(Message::OpenPanel(crate::app::Panel::SourceNotes)),
-                    ),
-            );
-        }
-        actions.wrap().vertical_spacing(6).into()
-    } else {
-        let mut actions = row![
-            action(
-                app,
-                "review-album",
-                "Review & queue",
-                Action::Review,
-                idle,
-                true
-            ),
-            action(
-                app,
-                "toggle-editions",
-                if app.catalog.edition_shelf().is_some_and(|shelf| shelf.open) {
-                    "Hide editions"
-                } else {
-                    "Other editions"
-                },
-                Action::ToggleEditions,
-                idle,
-                false,
-            ),
-        ]
-        .spacing(8);
-        if let Some(status) = app.downloads.status_for(&album.source_url) {
-            actions = actions.push(text(status).size(12).color(p.colors.accent));
-        }
-        actions
-            .align_y(Alignment::Center)
-            .wrap()
-            .vertical_spacing(6)
-            .into()
-    };
+                    Action::ToggleEditions,
+                    idle,
+                    false,
+                ),
+            ]
+            .spacing(8);
+            if let Some(status) = app.downloads.status_for(&album.source_url) {
+                actions = actions.push(text(status).size(12).color(p.colors.accent));
+            }
+            actions
+                .align_y(Alignment::Center)
+                .wrap()
+                .vertical_spacing(6)
+                .into()
+        };
     column![
         navigation(app, "album-back", idle, reviewing),
         row![
             cover,
             column![
                 text(album_title(app, page))
-                    .size(if compact { 25 } else { 36 })
+                    .size(if compact { 23 } else { 32 })
                     .font(style::semibold()),
                 album_artist_credits(app, page),
                 text(details.join("  ·  "))
@@ -551,11 +619,7 @@ fn other_editions(app: &App) -> Element<'_, Message> {
                 details.push(year.to_string());
             }
             if let Some(count) = edition.track_count {
-                details.push(if count == 1 {
-                    "1 track".into()
-                } else {
-                    format!("{count} tracks")
-                });
+                details.push(components::track_count(count));
             }
             let cover = app.catalog.media.cover(edition.artwork_url.as_deref());
             card(
@@ -705,16 +769,15 @@ pub(super) fn action<'a>(
     primary: bool,
 ) -> Element<'a, Message> {
     let p = app.presentation();
-    let control = button(text(label.into()).size(13)).padding([8, 12]);
-    let control = if primary {
-        control.style(p.primary())
-    } else {
-        control.style(p.secondary())
-    };
-    super::focus_button::wrap(
+    components::action(
+        p,
         id,
-        control,
+        label,
         enabled.then_some(Message::Catalog(event)),
-        p.colors.accent,
+        if primary {
+            components::Emphasis::Primary
+        } else {
+            components::Emphasis::Secondary
+        },
     )
 }

@@ -630,6 +630,9 @@ fn prepare_audio_with_codec(
     }
     cmd.arg(output);
     run(&mut cmd, cancel, Duration::from_secs(600))?;
+    if ext == "ogg" {
+        crate::tagging::preserve_vorbis_end(source, output, cancel)?;
+    }
     finish_tags(output, ext, source_url, cover, cancel)?;
     codec(tools, output, cancel)
 }

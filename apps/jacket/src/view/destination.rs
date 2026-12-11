@@ -1,5 +1,7 @@
+use super::components::{self, track_count, Emphasis};
 use super::focus_button;
 use crate::app::{App, Message, Panel};
+use crate::icons;
 use crate::style;
 use audio_engine::{AlbumTrackState, AudioFormat, OutputKind};
 use iced::widget::{button, column, container, row, scrollable, space, text, text_input};
@@ -34,21 +36,8 @@ pub fn save_bar(app: &App, compact: bool) -> Element<'_, Message> {
             .count();
         (kept, scan.tracks.len() - kept, renamed)
     });
-    let choice = |id, label: String, message, enabled: bool, primary| {
-        focus_button::wrap(
-            id,
-            button(text(label).size(13))
-                .padding([8, 11])
-                .style(move |theme, status| {
-                    if primary {
-                        p.primary()(theme, status)
-                    } else {
-                        p.secondary()(theme, status)
-                    }
-                }),
-            enabled.then_some(message),
-            p.colors.accent,
-        )
+    let choice = |id, label: &str, message, enabled: bool, emphasis| {
+        components::action(p, id, label, enabled.then_some(message), emphasis)
     };
     let dest_label = if let Some(path) = path {
         path
@@ -100,7 +89,12 @@ pub fn save_bar(app: &App, compact: bool) -> Element<'_, Message> {
         };
         destination = destination.push(text(codec).size(11).color(p.colors.text_muted));
     }
-    let mut location = row![destination].spacing(8).align_y(Alignment::Center);
+    let mut location = row![
+        icons::view(components::output_icon(kind), p.colors.accent, 19.0),
+        destination
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
     if configured {
         location = location.push(focus_button::wrap(
             "edit-music-folder",
@@ -119,18 +113,18 @@ pub fn save_bar(app: &App, compact: bool) -> Element<'_, Message> {
     let mut actions = row![if preview {
         choice(
             "back-to-review",
-            "Back to review".into(),
+            "Back to review",
             Message::ClosePanel,
             !app.dialog_open,
-            false,
+            Emphasis::Secondary,
         )
     } else {
         choice(
             "export-options",
-            "Options…".into(),
+            "Options…",
             Message::OpenPanel(Panel::Options),
             !app.busy(),
-            false,
+            Emphasis::Secondary,
         )
     }]
     .spacing(7)
@@ -138,10 +132,10 @@ pub fn save_bar(app: &App, compact: bool) -> Element<'_, Message> {
     if album && !preview && configured {
         actions = actions.push(choice(
             "preview-files",
-            "Preview files".into(),
+            "Preview files",
             Message::Preview,
             app.can_preview(),
-            false,
+            Emphasis::Secondary,
         ));
     }
     if compact || preview {
@@ -150,18 +144,18 @@ pub fn save_bar(app: &App, compact: bool) -> Element<'_, Message> {
     if organized {
         actions = actions.push(choice(
             "save-as",
-            "Queue As…".into(),
+            "Queue As…",
             Message::SaveAs,
             app.can_export(),
-            false,
+            Emphasis::Secondary,
         ));
     }
     actions = actions.push(choice(
         "save-output",
-        label.into(),
+        label,
         Message::Save,
         app.can_export() && (!album || !configured || counts.is_some()),
-        true,
+        Emphasis::Primary,
     ));
     let mut bar = column![].spacing(7).width(Length::Fill);
     if let Some(Err(error)) = scan.filter(|_| !preview) {
@@ -173,10 +167,10 @@ pub fn save_bar(app: &App, compact: bool) -> Element<'_, Message> {
                     .width(Length::Fill),
                 choice(
                     "check-album-folder",
-                    "Check again".into(),
+                    "Check again",
                     Message::ScanAlbumFolder,
                     !app.busy(),
-                    false
+                    Emphasis::Secondary
                 ),
             ]
             .spacing(7)
@@ -193,10 +187,6 @@ pub fn save_bar(app: &App, compact: bool) -> Element<'_, Message> {
         )
     }
     .into()
-}
-
-fn track_count(count: usize) -> String {
-    format!("{count} {}", if count == 1 { "track" } else { "tracks" })
 }
 
 pub fn settings(app: &App) -> Element<'_, Message> {

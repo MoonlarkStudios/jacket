@@ -1,5 +1,5 @@
 //! Review one recording and edit its tags in place.
-use super::components::{self, CoverContext};
+use super::components::{self, CoverContext, Emphasis};
 use super::focus_button;
 use crate::app::{App, Message, Panel};
 use crate::editor::{self, Kind};
@@ -20,9 +20,12 @@ pub fn view(app: &App, compact: bool) -> Element<'_, Message> {
     };
     let editing = app.panel == Panel::SongEditor;
     let mut heading = column![
-        text("Song").size(12).color(p.colors.accent),
+        text("SONG")
+            .font(style::semibold())
+            .size(12)
+            .color(p.colors.accent),
         text(metadata.title.clone())
-            .size(if compact { 22 } else { 28 })
+            .size(if compact { 24 } else { 34 })
             .font(style::semibold())
             .wrapping(Wrapping::WordOrGlyph)
             .width(Length::Fill),
@@ -31,7 +34,7 @@ pub fn view(app: &App, compact: bool) -> Element<'_, Message> {
         } else {
             metadata.artist.clone()
         })
-        .size(14)
+        .size(16)
         .wrapping(Wrapping::WordOrGlyph)
         .color(p.colors.text_muted),
     ]
@@ -59,10 +62,9 @@ pub fn view(app: &App, compact: bool) -> Element<'_, Message> {
     let hero = row![components::cover(app, edge, CoverContext::Source), heading]
         .spacing(if compact { 18 } else { 24 })
         .align_y(Alignment::Center);
-    let mut content = column![hero, rule::horizontal(1).style(p.line())]
+    let mut content = column![hero]
         .spacing(if compact && !editing { 12 } else { 17 })
-        .width(Length::Fill)
-        .max_width(760);
+        .width(Length::Fill);
     if let Some(editor) = app.editor.as_ref().filter(|_| editing) {
         content = content
             .push(text("Edit tags").size(15).font(style::semibold()))
@@ -83,16 +85,23 @@ pub fn view(app: &App, compact: bool) -> Element<'_, Message> {
             (!app.busy()).then_some(Message::OpenEditor(Kind::Track(0))),
             p.colors.accent,
         );
-        content = content
-            .push(
-                row![
-                    text("Tags").size(15).font(style::semibold()),
-                    space::horizontal(),
-                    edit,
-                ]
-                .align_y(Alignment::Center),
-            )
-            .push(tag_summary(metadata, p));
+        let tags = column![
+            row![
+                text("Track details").size(16).font(style::semibold()),
+                space::horizontal(),
+                edit,
+            ]
+            .align_y(Alignment::Center),
+            rule::horizontal(1).style(p.line()),
+            tag_summary(metadata, p)
+        ]
+        .spacing(if compact { 10 } else { 15 });
+        content = content.push(
+            container(tags)
+                .padding(if compact { 14 } else { 20 })
+                .width(Length::Fill)
+                .style(move |_| p.panel()),
+        );
         if review.preferences.mode == CollectionMode::Album {
             content = content.push(focus_button::wrap(
                 "song-edit-album",
@@ -134,9 +143,13 @@ pub fn view(app: &App, compact: bool) -> Element<'_, Message> {
         }
     }
     scrollable(
-        container(content)
-            .padding(if compact { 18 } else { 28 })
-            .width(Length::Fill),
+        container(
+            container(content)
+                .max_width(super::workspace::SONG_WIDTH)
+                .padding(if compact { 18 } else { 26 })
+                .width(Length::Fill),
+        )
+        .center_x(Length::Fill),
     )
     .id("song-review")
     .height(Length::Fill)
@@ -147,7 +160,7 @@ pub fn view(app: &App, compact: bool) -> Element<'_, Message> {
 }
 
 fn tag_summary(metadata: Metadata, p: style::Presentation) -> Element<'static, Message> {
-    let label = |value| text(value).size(12).color(p.colors.text_muted);
+    let label = |value| text(value).size(13).color(p.colors.text_muted);
     let value = |value: Option<String>| {
         let value = value.filter(|value| !value.trim().is_empty());
         let color = if value.is_some() {
@@ -156,7 +169,7 @@ fn tag_summary(metadata: Metadata, p: style::Presentation) -> Element<'static, M
             p.colors.text_muted
         };
         text(value.unwrap_or_else(|| "Not set".into()))
-            .size(13)
+            .size(14)
             .color(color)
             .wrapping(Wrapping::WordOrGlyph)
     };
@@ -166,7 +179,7 @@ fn tag_summary(metadata: Metadata, p: style::Presentation) -> Element<'static, M
         ("Album artist", metadata.album_artist),
     ] {
         tags = tags
-            .push(row![label(name).width(100), value(Some(tag)).width(Length::Fill)].spacing(16));
+            .push(row![label(name).width(116), value(Some(tag)).width(Length::Fill)].spacing(16));
     }
     let mut numbers = row![value(metadata.release_year.map(|year| year.to_string()))].spacing(20);
     for (name, tag) in [
@@ -182,7 +195,7 @@ fn tag_summary(metadata: Metadata, p: style::Presentation) -> Element<'static, M
         }
     }
     tags.push(
-        row![label("Year").width(100), numbers.align_y(Alignment::Center)]
+        row![label("Year").width(116), numbers.align_y(Alignment::Center)]
             .spacing(16)
             .align_y(Alignment::Center),
     )
@@ -191,21 +204,8 @@ fn tag_summary(metadata: Metadata, p: style::Presentation) -> Element<'static, M
 
 pub fn edit_actions(app: &App) -> Element<'_, Message> {
     let p = app.presentation();
-    let action = |id, label, message, primary| {
-        focus_button::wrap(
-            id,
-            button(text(label).size(13))
-                .padding([9, 12])
-                .style(move |theme, status| {
-                    if primary {
-                        p.primary()(theme, status)
-                    } else {
-                        p.secondary()(theme, status)
-                    }
-                }),
-            (!app.busy()).then_some(message),
-            p.colors.accent,
-        )
+    let action = |id, label: &str, message, emphasis| {
+        components::action(p, id, label, (!app.busy()).then_some(message), emphasis)
     };
     let mut bar = column![].spacing(8).width(Length::Fill);
     if let Some(error) = app
@@ -222,7 +222,12 @@ pub fn edit_actions(app: &App) -> Element<'_, Message> {
     }
     bar.push(
         row![
-            action("cancel-song-tags", "Cancel", Message::ClosePanel, false),
+            action(
+                "cancel-song-tags",
+                "Cancel",
+                Message::ClosePanel,
+                Emphasis::Secondary
+            ),
             focus_button::wrap(
                 "restore-source-tags",
                 button(text("Restore source tags").size(12))
@@ -236,7 +241,7 @@ pub fn edit_actions(app: &App) -> Element<'_, Message> {
                 "apply-song-tags",
                 "Apply changes",
                 Message::Editor(editor::Action::Apply),
-                true
+                Emphasis::Primary
             ),
         ]
         .spacing(9)

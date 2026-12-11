@@ -165,8 +165,17 @@ def verify_export(destination, expected_tags=MEDIA_TAGS):
     print(f'Verified written file, tags and embedded artwork: {destination}', flush=True)
 
 
-def prepare_collection_review(review, started_review, *, album):
+def new_review(started_review, session):
+    # The queue deduplicates a review by its session and revision, including
+    # after a restart. Give each independent save its own review identity.
     saved = json.loads(started_review)
+    saved['sessionId'] = saved['draft']['sessionId'] = session
+    return saved
+
+
+def prepare_collection_review(review, started_review, *, album):
+    mode = 'album' if album else 'collection'
+    saved = new_review(started_review, f'offline-{mode}-review')
     draft = saved['draft']
     inspection = draft['inspection']
     first = inspection['tracks'][0]
@@ -174,13 +183,10 @@ def prepare_collection_review(review, started_review, *, album):
     second_tags = dict(first['metadata'], title='Second light', trackNumber=2)
     second = dict(first, id='fixture0002', sourceUrl=second_url,
                   sourceMetadata=second_tags, metadata=second_tags)
-    mode = 'album' if album else 'collection'
     title = MEDIA_TAGS['album'] if album else 'Evening rotation'
     url = ('https://music.youtube.com/playlist?list=OLAK5uy_fixture' if album
            else 'https://www.youtube.com/playlist?list=PLSample123456')
-    session = f'offline-{mode}-review'
-    saved['sessionId'] = session
-    draft.update(sessionId=session, url=url, selected=[0, 1])
+    draft.update(url=url, selected=[0, 1])
     inspection.update(title=title, sourceUrl=url, suggestedMode=mode,
                       tracks=[first, second])
     draft['preferences'].update(title=title, mode=mode, albumTitle=MEDIA_TAGS['album'],
@@ -188,20 +194,28 @@ def prepare_collection_review(review, started_review, *, album):
     write_json(review, saved)
 
 
-def album_is_cancelled():
-    cache = Path(os.environ.get('XDG_CACHE_HOME', Path.home() / '.cache'))
-    for baseline in (cache / 'com.moonlark.audio-dl/jobs').glob('job-*/recovery.json'):
+def cancelled_album(downloads):
+    for baseline in downloads.glob('job-*/recovery.json'):
         record = json.loads(baseline.read_text())
         if not record.get('musicAlbumStems'):
             continue
         progress = baseline.with_name('recovery-progress.json')
         state = json.loads(progress.read_text()) if progress.is_file() else record
         if state['progress']['stage'] == 'cancelled':
-            return True
-    return False
+            return baseline.parent
+    return None
 
 
-def album_recovery(evidence, log, environment, recording, album, review, started_review):
+def focus_album_action(jacket):
+    # Downloads focuses its footer. Tab wraps to the first row, which is
+    # the active album (Cancel) or the most recent item after restart (Retry).
+    click(jacket, 540, 24)
+    time.sleep(0.3)
+    key(jacket, 'Tab')
+    time.sleep(0.2)
+
+
+def album_recovery(evidence, log, environment, recording, album, review, started_review, downloads):
     prepare_collection_review(review, started_review, album=True)
     first = album / 'First light.mp3'
     second = album / 'Second light.mp3'
@@ -215,8 +229,11 @@ def album_recovery(evidence, log, environment, recording, album, review, started
         run('import', '-window', jacket, evidence / 'album-review.png')
         key(jacket, 'ctrl+s')
         wait_for('the missing album track to start', gate.with_suffix('.started').is_file)
-        key(jacket, 'Escape')
-        wait_for('the cancelled album checkpoint', album_is_cancelled)
+        focus_album_action(jacket)
+        run('import', '-window', jacket, evidence / 'album-cancel.png')
+        key(jacket, 'Return')
+        job = wait_for('the cancelled album checkpoint', lambda: cancelled_album(downloads))
+        assert json.loads(review.read_text())['draft'] is None
         assert not second.exists() and not (album / 'playlist.m3u').exists()
         time.sleep(0.6)
         run('wmctrl', '-ic', hex(int(jacket)))
@@ -226,11 +243,11 @@ def album_recovery(evidence, log, environment, recording, album, review, started
     with process([JACKET, '--compact'], log, failure_image=failure, env=environment) as app:
         jacket = window('Jacket', app)
         time.sleep(1)
+        focus_album_action(jacket)
         run('import', '-window', jacket, evidence / 'album-resume.png')
-        click(jacket, 471, 146)
+        key(jacket, 'Return')
         verify_export(second, dict(MEDIA_TAGS, title='Second light'))
-        wait_for('the recovered album to clear its review',
-                 lambda: json.loads(review.read_text())['draft'] is None)
+        wait_for('the retried download to record its receipt', (job / 'receipt.json').is_file)
         assert sha256(first.read_bytes()).hexdigest() == first_hash
         playlist = (album / 'playlist.m3u').read_text().splitlines()
         assert [entry for entry in playlist if not entry.startswith('#')] == [first.name, second.name]
@@ -295,9 +312,9 @@ def smoke(evidence):
             run('wmctrl', '-ic', hex(int(jacket)))
             assert app.wait(timeout=15) == 0
         album_recovery(evidence, log, environment, recording, destination.parent, review,
-                       started_review)
+                       started_review, config.parent / 'downloads')
         playlist_export(evidence, log, environment, recording, review, started_review)
-        review.write_bytes(started_review)
+        write_json(review, new_review(started_review, 'offline-one-off-review'))
         with process([JACKET, '--compact'], log, failure_image=evidence / 'failure.png', env=environment) as app:
             jacket = window('Jacket', app)
             time.sleep(1)

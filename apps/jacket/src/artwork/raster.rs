@@ -10,7 +10,7 @@ const MAX_ENCODED_BYTES: usize = 10 * 1024 * 1024;
 const MAX_DECODED_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_DIMENSION: u32 = 16_384;
 const SOURCE_EDGE: u32 = 1024;
-const COVER_EDGES: [u32; 6] = [86, 96, 104, 112, 128, 184];
+const COVER_EDGES: [u32; 6] = [96, 104, 112, 128, 144, 184];
 
 /// Retains a bounded source and prepared display variants. Cloning only shares
 /// iced's pixel handles; equality compares source identity and display scale.
@@ -377,7 +377,7 @@ mod tests {
         }));
         let raster = Raster::decode(&bytes, 1.0).expect("checkerboard cover");
         for scale in [1.0, 1.25, 2.0] {
-            let handle = raster.for_scale(scale).handle(86);
+            let handle = raster.for_scale(scale).handle(96);
             let (width, height) = dimensions(&handle);
             let pixels = pixels(&handle);
             let mut checked = 0;
@@ -411,7 +411,7 @@ mod tests {
             }
         }));
         let raster = Raster::decode(&bytes, 1.0).expect("transparent artwork");
-        let handle = raster.handle(86);
+        let handle = raster.handle(96);
         for pixel in pixels(&handle).chunks_exact(4) {
             assert_eq!(
                 pixel[0], 255,

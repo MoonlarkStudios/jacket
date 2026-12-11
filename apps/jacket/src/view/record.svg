@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 160" fill="none">
+  <defs>
+    <linearGradient id="vinyl" x2=".65" y2="1">
+      <stop stop-color="#46464a"/>
+      <stop offset=".45" stop-color="#24252a"/>
+      <stop offset="1" stop-color="#131519"/>
+    </linearGradient>
+    <linearGradient id="sleeve" x2="0" y2="1">
+      <stop stop-color="#f29c67"/>
+      <stop offset="1" stop-color="#ffd49a"/>
+    </linearGradient>
+    <clipPath id="cover"><rect x="145" y="15" width="130" height="130" rx="5"/></clipPath>
+    <path id="wave" stroke="#d58a5c" stroke-width="3" stroke-linecap="round"
+      d="M8 79v2m8-6v10m8-16v22m8-15v8m8-22v36m8-48v60m8-44v28m8-19v10m8-25v40m8-46v52m8-38v24m8-32v40m8-28v16m8-21v26m8-17v8"/>
+    <path id="glint" fill="#e7ac77" d="M0-11Q1-1 10 0 1 1 0 11-1 1-10 0-1-1 0-11Z"/>
+  </defs>
+  <g opacity=".46">
+    <use href="#wave"/>
+    <use href="#wave" transform="translate(480) scale(-1 1)"/>
+  </g>
+  <use href="#glint" x="115" y="36"/>
+  <use href="#glint" transform="translate(366 117) scale(.7)"/>
+  <circle cx="342" cy="23" r="2.5" fill="#b5c5ab"/>
+  <circle cx="122" cy="125" r="2" fill="#b5c5ab"/>
+  <g transform="translate(279 80)">
+    <circle r="64" fill="url(#vinyl)" stroke="#79797c"/>
+    <path d="M0 0 23-58A62 62 0 0 1 49-38ZM0 0 26 56A62 62 0 0 1 5 62Z" fill="#fff" opacity=".09"/>
+    <g stroke="#a7a8ae" stroke-width=".65" opacity=".48">
+      <circle r="58"/><circle r="54"/><circle r="51"/><circle r="48"/>
+      <circle r="43"/><circle r="40"/><circle r="37"/><circle r="32"/><circle r="29"/>
+    </g>
+    <circle r="21" fill="#efa16b"/>
+    <circle r="17" stroke="#ffdaac"/>
+    <circle r="4" fill="#212327"/>
+  </g>
+  <g transform="rotate(-7 210 80)" clip-path="url(#cover)">
+    <rect x="145" y="15" width="130" height="130" fill="url(#sleeve)"/>
+    <circle cx="229" cy="66" r="31" fill="#ffedbf"/>
+    <path fill="#ce704c" d="M145 77Q166 64 198 86T275 79V145H145Z"/>
+    <path fill="#955047" d="M145 107C187 111 209 81 239 88S266 83 275 80V145H145Z"/>
+    <path fill="#52716b" d="M145 82C186 78 213 119 275 95V145H145Z"/>
+    <path fill="#233d3e" d="M145 96C184 121 225 91 275 121V145H145Z"/>
+    <path stroke="#bed2b6" opacity=".6" d="M145 114Q177 129 212 119T275 135M145 118Q177 133 212 123T275 139M145 122Q177 137 212 127T275 143"/>
+    <path stroke="#fff1cc" stroke-width="4" d="M155 15V145"/>
+    <path stroke="#fff1cc" stroke-width="2" d="M166 29h22m-22 5h12"/>
+    <rect x="145" y="15" width="130" height="130" rx="5" stroke="#fff" opacity=".4"/>
+  </g>
+</svg>

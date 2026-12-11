@@ -1,84 +1,107 @@
+//! Output settings for the current review and the default audio format.
+use super::components::{self, Emphasis};
+use super::focus_button;
 use crate::app::{App, Message};
 use crate::editor::Kind;
-use crate::icons::{self, Icon};
+use crate::icons;
 use crate::settings::{FormatChoice, OutputChoice};
+use crate::style;
 use audio_engine::{AudioFormat, OutputKind};
-use iced::widget::{button, column, pick_list, row, rule, space, text};
+use iced::widget::{button, column, container, row, rule, space, text};
 use iced::{Alignment, Element, Length};
 
 pub fn view(app: &App) -> Element<'_, Message> {
-    let p = app.presentation();
     let Some(review) = &app.review else {
         return space().into();
     };
-    let output = row![
-        output(app, OutputChoice::File, "File", Icon::File),
-        output(app, OutputChoice::Folder, "Folder", Icon::Folder),
-        output(app, OutputChoice::Zip, "ZIP", Icon::Archive),
-    ]
-    .spacing(6);
-    let mut fields = column![].spacing(18).width(Length::Fill).push(
-        column![
-            text("Output type").size(12).color(p.colors.text_muted),
-            output
+    let p = app.presentation();
+    let kind = review.preferences.output_kind;
+    let format = review.preferences.format;
+    let single = review.selected.len() == 1;
+    let output = row(OutputChoice::ALL.iter().map(|&choice| {
+        let selected = OutputChoice::from(kind) == choice;
+        let enabled = !app.busy() && (choice != OutputChoice::File || single);
+        let color = if !enabled {
+            p.derived.disabled
+        } else if selected {
+            p.colors.accent
+        } else {
+            p.colors.text_muted
+        };
+        let label = row![
+            icons::view(components::output_icon(choice.into()), color, 17.0),
+            text(choice.to_string()).size(13),
         ]
-        .spacing(7),
-    );
-    if review.preferences.output_kind == OutputKind::File && review.selected.len() != 1 {
-        fields = fields.push(
-            text("Select one track for an audio file, or choose Folder or ZIP.")
+        .spacing(8)
+        .align_y(Alignment::Center);
+        focus_button::wrap(
+            format!("output-{choice}"),
+            button(container(label).center_x(Length::Fill))
+                .width(Length::Fill)
+                .padding([12, 4])
+                .style(p.choice(selected)),
+            enabled.then_some(Message::Output(choice)),
+            p.colors.accent,
+        )
+    }))
+    .spacing(8);
+    let mut output_section =
+        column![text("Output type").size(15).font(style::semibold()), output,].spacing(8);
+    if !single {
+        output_section = output_section.push(
+            text("Select one track to save a single audio file.")
                 .size(12)
-                .color(p.colors.warning),
+                .color(if kind == OutputKind::File {
+                    p.colors.warning
+                } else {
+                    p.colors.text_muted
+                }),
         );
     }
-    fields = fields.push(
+    let audio_section = column![
+        text("Audio format").size(15).font(style::semibold()),
+        format_selector(app, format, Message::Format),
+        text(match format {
+            AudioFormat::Compatible => "Use M4A for AAC and ALAC, and MP3 for other codecs.",
+            AudioFormat::Preserve => "Keep the source audio codec for each new file.",
+            AudioFormat::Mp3 => "Save all new tracks as MP3 files.",
+        })
+        .size(12)
+        .color(p.colors.text_muted),
+    ]
+    .spacing(8);
+    let name = match kind {
+        OutputKind::File => "Custom filename",
+        OutputKind::Folder if app.is_album_folder() => "Custom folder name",
+        OutputKind::Folder => "Folder name",
+        OutputKind::Zip => "ZIP filename",
+    };
+    let filename = row![
         column![
-            text("Audio format").size(12).color(p.colors.text_muted),
-            pick_list(
-                FormatChoice::ALL,
-                Some(FormatChoice::from(review.preferences.format)),
-                Message::Format
-            )
-            .text_size(13)
-            .padding(9)
-            .width(Length::Fill),
-            text(match review.preferences.format {
-                AudioFormat::Compatible =>
-                    "New files use M4A for AAC and ALAC, and MP3 for other codecs.",
-                AudioFormat::Preserve => "New files retain the source audio codec.",
-                AudioFormat::Mp3 => "New files use MP3.",
-            })
-            .size(11)
-            .color(p.colors.text_muted)
+            text(name).size(14).font(style::semibold()),
+            text(&review.preferences.title)
+                .size(13)
+                .color(p.colors.text_muted)
+                .wrapping(text::Wrapping::WordOrGlyph),
         ]
-        .spacing(7),
-    );
-    fields = fields.push(rule::horizontal(1).style(p.line())).push(
-        column![
-            row![
-                text(match review.preferences.output_kind {
-                    OutputKind::File => "Custom filename",
-                    OutputKind::Folder if app.is_album_folder() => "Custom folder name",
-                    OutputKind::Folder => "Folder name",
-                    OutputKind::Zip => "ZIP filename",
-                })
-                .size(12)
-                .color(p.colors.text_muted),
-                space::horizontal(),
-                button(icons::view(Icon::Edit, p.colors.text_muted, 14.0))
-                    .padding(3)
-                    .on_press_maybe((!app.busy()).then_some(Message::OpenEditor(Kind::OutputName)))
-                    .style(p.quiet())
-            ]
-            .align_y(Alignment::Center),
-            text(&review.preferences.title).size(13).width(Length::Fill),
-        ]
-        .spacing(5),
-    );
+        .spacing(5)
+        .width(Length::Fill),
+        components::action(
+            p,
+            "edit-output-name",
+            "Edit name…",
+            (!app.busy()).then_some(Message::OpenEditor(Kind::OutputName)),
+            Emphasis::Secondary
+        ),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
     let mut actions = row![
-        super::focus_button::wrap(
+        focus_button::wrap(
             "discard-review",
-            button("Discard review").padding([7, 0]).style(p.quiet()),
+            button(text("Discard review").color(p.colors.danger))
+                .padding([7, 4])
+                .style(p.quiet()),
             (!app.busy()).then_some(Message::Reset),
             p.colors.accent,
         ),
@@ -86,57 +109,49 @@ pub fn view(app: &App) -> Element<'_, Message> {
     ]
     .align_y(Alignment::Center);
     if app.uses_music_folder() {
-        actions = actions.push(super::focus_button::wrap(
+        actions = actions.push(components::action(
+            p,
             "export-music-folder",
-            button("Music folder settings…")
-                .padding([7, 9])
-                .style(p.secondary()),
+            "Music folder settings…",
             (!app.busy()).then_some(Message::OpenMusicFolder),
-            p.colors.accent,
+            Emphasis::Secondary,
         ));
     }
-    fields
-        .push(rule::horizontal(1).style(p.line()))
-        .push(actions)
-        .into()
+    column![
+        output_section,
+        audio_section,
+        rule::horizontal(1).style(p.line()),
+        filename,
+        rule::horizontal(1).style(p.line()),
+        actions,
+    ]
+    .spacing(16)
+    .width(Length::Fill)
+    .into()
 }
 
-fn output<'a>(
-    app: &'a App,
-    choice: OutputChoice,
-    label: &'static str,
-    icon: Icon,
-) -> Element<'a, Message> {
+pub(super) fn format_selector(
+    app: &App,
+    selected: AudioFormat,
+    on_select: fn(FormatChoice) -> Message,
+) -> Element<'static, Message> {
     let p = app.presentation();
-    let selected = app
-        .review
-        .as_ref()
-        .is_some_and(|review| OutputChoice::from(review.preferences.output_kind) == choice);
-    let enabled = !app.busy()
-        && (choice != OutputChoice::File
-            || app
-                .review
-                .as_ref()
-                .is_some_and(|review| review.selected.len() == 1));
-    button(
-        column![
-            icons::view(
-                icon,
-                if selected {
-                    p.colors.accent
-                } else {
-                    p.colors.text_muted
-                },
-                16.0
-            ),
-            text(label).size(11),
-        ]
-        .spacing(5)
-        .align_x(Alignment::Center),
-    )
-    .width(Length::Fill)
-    .padding([9, 4])
-    .on_press_maybe(enabled.then_some(Message::Output(choice)))
-    .style(p.choice(selected))
+    row(FormatChoice::ALL.iter().map(|&choice| {
+        focus_button::wrap(
+            format!("format-{choice}"),
+            button(
+                text(choice.to_string())
+                    .size(13)
+                    .width(Length::Fill)
+                    .center(),
+            )
+            .width(Length::Fill)
+            .padding([10, 4])
+            .style(p.choice(choice == FormatChoice::from(selected))),
+            (!app.busy()).then(|| on_select(choice)),
+            p.colors.accent,
+        )
+    }))
+    .spacing(8)
     .into()
 }

@@ -440,7 +440,7 @@ impl App {
                     .or_else(|| catalog.hits().first())
                     .map_or_else(Task::none, |hit| {
                         operation::focus(result_id(hit.item.kind(), hit.item.id()))
-                            .chain(super::catalog_focus::reveal())
+                            .chain(super::focus::reveal())
                     });
             }
             CatalogAction::FocusSearch if self.catalog.visible && self.catalog.search_home() => {

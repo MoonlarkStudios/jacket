@@ -104,11 +104,6 @@ impl App {
                 else {
                     return None;
                 };
-                if modifiers.command()
-                    && matches!(&key, keyboard::Key::Character(value) if value.eq_ignore_ascii_case("k"))
-                {
-                    return Some(Message::Catalog(super::CatalogAction::FocusSearch));
-                }
                 if !modifiers.command()
                     && matches!(&key, keyboard::Key::Named(keyboard::key::Named::ArrowDown))
                 {
@@ -119,13 +114,6 @@ impl App {
                         .then_some(Message::CapturedEscape);
                 }
                 match key {
-                    keyboard::Key::Character(ref value)
-                        if modifiers.command()
-                            && (value.eq_ignore_ascii_case("q")
-                                || value.eq_ignore_ascii_case("w")) =>
-                    {
-                        Some(Message::Quit)
-                    }
                     keyboard::Key::Named(keyboard::key::Named::Enter) => {
                         Some(Message::PrimaryAction)
                     }
@@ -146,33 +134,6 @@ impl App {
                         Message::FocusNext
                     }),
                     keyboard::Key::Named(keyboard::key::Named::Escape) => Some(Message::Escape),
-                    keyboard::Key::Character(ref value)
-                        if modifiers.command() && value.eq_ignore_ascii_case("l") =>
-                    {
-                        Some(Message::FocusSource)
-                    }
-                    keyboard::Key::Character(ref value)
-                        if modifiers.command()
-                            && modifiers.shift()
-                            && value.eq_ignore_ascii_case("s") =>
-                    {
-                        Some(Message::SaveAs)
-                    }
-                    keyboard::Key::Character(ref value)
-                        if modifiers.command() && value.eq_ignore_ascii_case("s") =>
-                    {
-                        Some(Message::Save)
-                    }
-                    keyboard::Key::Character(ref value)
-                        if modifiers.command()
-                            && (value == "," || (modifiers.shift() && value == "<")) =>
-                    {
-                        Some(Message::OpenPanel(if modifiers.shift() {
-                            Panel::Appearance
-                        } else {
-                            Panel::Settings
-                        }))
-                    }
                     _ => None,
                 }
             }),
@@ -606,6 +567,9 @@ impl App {
                 let focus = self.editor_return_focus().or_else(|| match self.panel {
                     Panel::Cover | Panel::Crop => Some("edit-cover".into()),
                     Panel::TrackOrder => Some("open-track-order".into()),
+                    Panel::Settings => Some("settings".into()),
+                    Panel::Appearance => Some("appearance".into()),
+                    Panel::Options => Some("export-options".into()),
                     _ => None,
                 });
                 self.editor = None;
@@ -620,7 +584,7 @@ impl App {
                 self.panel = Panel::Workspace;
                 self.pending_plan = None;
                 return Task::batch([
-                    self.restore_scroll(),
+                    self.restore_discovery_scroll(),
                     focus.map_or_else(Task::none, iced::widget::operation::focus),
                 ]);
             }
@@ -1051,13 +1015,7 @@ impl App {
                 } else {
                     iced::widget::operation::focus_previous()
                 };
-                return if self.catalog.visible && self.catalog.album().is_some() {
-                    focus.chain(super::catalog_focus::reveal_in("track-list"))
-                } else if self.catalog.visible && self.panel == Panel::Workspace {
-                    focus.chain(super::catalog_focus::reveal())
-                } else {
-                    focus
-                };
+                return focus.chain(super::focus::reveal());
             }
             Message::DefaultFormat(format) if !self.close_after_job => {
                 self.appearance.default_format = format.into();

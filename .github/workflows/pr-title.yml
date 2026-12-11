@@ -1,7 +1,7 @@
 name: Pull request title
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
@@ -20,8 +20,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      # Use only the trusted base commit. Never check out or execute PR code
-      # in pull_request_target, including same-repository PRs.
+      # Validate with the base branch's script, even when a PR changes it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

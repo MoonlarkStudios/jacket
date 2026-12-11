@@ -23,16 +23,15 @@ pub fn view(app: &App, compact: bool) -> Element<'_, Message> {
     let summary = Summary::new(preview, plan);
     let mut heading = column![
         row![
-            icons::view(output_icon(plan.output_kind), p.colors.text_muted, 14.0),
+            icons::view(
+                components::output_icon(plan.output_kind),
+                p.colors.text_muted,
+                14.0
+            ),
             text(format!(
-                "{} · {} {}",
+                "{} · {}",
                 output_label(plan.output_kind),
-                preview.tracks.len(),
-                if preview.tracks.len() == 1 {
-                    "track"
-                } else {
-                    "tracks"
-                }
+                components::track_count(preview.tracks.len())
             ))
             .size(12)
             .color(p.colors.text_muted),
@@ -60,6 +59,7 @@ pub fn view(app: &App, compact: bool) -> Element<'_, Message> {
         ArtworkMode::PerTrack => "Artwork from each track",
         ArtworkMode::None => "No artwork",
     };
+    heading = heading.push(text(artwork_label).size(12).color(p.colors.text_muted));
     let hero: Element<'_, Message> = if matches!(plan.artwork_mode, ArtworkMode::None) {
         heading.into()
     } else {
@@ -75,12 +75,7 @@ pub fn view(app: &App, compact: bool) -> Element<'_, Message> {
         .align_y(Alignment::Center)
         .into()
     };
-    let mut body = column![
-        hero,
-        text(artwork_label).size(12).color(p.colors.text_muted)
-    ]
-    .spacing(14)
-    .width(Length::Fill);
+    let mut body = column![hero].spacing(14).width(Length::Fill);
     if app.preview_cover_error.is_some() {
         body = body.push(
             button("Retry cover preview")
@@ -203,14 +198,17 @@ pub fn view(app: &App, compact: bool) -> Element<'_, Message> {
             |planned| (planned.name.as_str(), planned.extension_provisional),
         );
         let (stem, extension) = display_filename(name, provisional);
-        let mut filename = row![text(stem).size(13).width(Length::Fill)]
+        let mut filename = row![text(stem).size(14).width(Length::Fill)]
             .spacing(10)
             .align_y(Alignment::Center);
         if let Some(extension) = extension {
             filename = filename.push(
-                container(text(extension).size(11).color(p.colors.text_muted))
+                container(text(extension).size(12).color(p.colors.text_muted))
                     .padding([3, 6])
-                    .style(move |_| p.surface(p.colors.raised)),
+                    .style(move |_| container::Style {
+                        border: iced::border::rounded(5),
+                        ..p.surface(p.colors.raised)
+                    }),
             );
         }
         let mut labels = column![filename].spacing(4).width(Length::Fill);
@@ -220,17 +218,17 @@ pub fn view(app: &App, compact: bool) -> Element<'_, Message> {
                 AlbumTrackState::Add => ("Will add", p.colors.success),
                 AlbumTrackState::AddCopy => ("Will add with a new filename", p.colors.warning),
             };
-            labels = labels.push(text(label).size(11).color(color));
+            labels = labels.push(text(label).size(12).color(color));
         }
         if plan.output_kind != OutputKind::File
             && !planned.is_some_and(|track| track.state == AlbumTrackState::Keep)
         {
             let detail = summary.track_detail(&track.metadata);
             if !detail.is_empty() {
-                labels = labels.push(text(detail).size(11).color(p.colors.text_muted));
+                labels = labels.push(text(detail).size(12).color(p.colors.text_muted));
             }
         }
-        let line = row![icons::view(Icon::Music, p.colors.text_muted, 15.0), labels]
+        let line = row![icons::view(Icon::Music, p.colors.accent, 17.0), labels]
             .spacing(10)
             .align_y(Alignment::Center);
         audio = audio.push(container(line).padding([10, 0]).width(Length::Fill));
@@ -484,14 +482,6 @@ fn output_label(kind: OutputKind) -> &'static str {
         OutputKind::File => "Audio file",
         OutputKind::Folder => "Music folder",
         OutputKind::Zip => "ZIP archive",
-    }
-}
-
-fn output_icon(kind: OutputKind) -> Icon {
-    match kind {
-        OutputKind::File => Icon::File,
-        OutputKind::Folder => Icon::Folder,
-        OutputKind::Zip => Icon::Archive,
     }
 }
 

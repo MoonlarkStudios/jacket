@@ -376,7 +376,7 @@ pub(super) fn focus_next(forward: bool) -> Task<Message> {
         ..DownloadFocus::default()
     })
     .discard()
-    .chain(super::catalog_focus::reveal_in(DOWNLOADS_LIST_ID))
+    .chain(super::focus::reveal())
 }
 
 #[derive(Default)]

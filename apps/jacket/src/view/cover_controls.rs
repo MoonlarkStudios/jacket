@@ -1,21 +1,21 @@
 //! Inspect and manage artwork beside its preview.
-use super::focus_button;
+use super::{components, focus_button};
 use crate::app::{App, Message, Panel};
 use crate::settings::ArtworkChoice;
 use audio_engine::ArtworkMode;
 use iced::widget::{button, column, pick_list, row, space, text};
-use iced::{Alignment, Element};
+use iced::{Alignment, Element, Length};
 use jacket_core::Review;
 
 pub fn edit_button(app: &App) -> Element<'static, Message> {
     let p = app.presentation();
-    focus_button::wrap(
+    components::action(
+        p,
         "edit-cover",
-        button(text("Edit cover…").size(12))
-            .padding([5, 7])
-            .style(p.quiet()),
-        (!app.busy()).then_some(Message::OpenPanel(Panel::Cover)),
-        p.colors.accent,
+        "Edit cover…",
+        (!app.busy() && app.panel == Panel::Workspace && !app.catalog.confirm_replace)
+            .then_some(Message::OpenPanel(Panel::Cover)),
+        components::Emphasis::Secondary,
     )
 }
 
@@ -24,10 +24,12 @@ pub fn view(app: &App) -> Element<'_, Message> {
         return space().into();
     };
     column![
-        super::components::cover(app, 156.0, super::components::CoverContext::Source),
+        components::cover(app, 184.0, components::CoverContext::Source),
         controls(app, review),
     ]
-    .spacing(14)
+    .spacing(16)
+    .width(Length::Fill)
+    .align_x(Alignment::Center)
     .into()
 }
 
@@ -70,6 +72,7 @@ fn controls(app: &App, review: &Review) -> Element<'static, Message> {
                 Some(ArtworkChoice::from(review.preferences.artwork_mode)),
                 Message::Artwork,
             )
+            .style(p.pick_list())
             .text_size(12)
             .padding([5, 7]),
         );
@@ -132,6 +135,7 @@ fn controls(app: &App, review: &Review) -> Element<'static, Message> {
         text(status).size(12).color(p.colors.text_muted),
         controls.wrap().vertical_spacing(6),
     ]
-    .spacing(8)
+    .spacing(12)
+    .align_x(Alignment::Center)
     .into()
 }

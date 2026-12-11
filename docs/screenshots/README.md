@@ -1,13 +1,19 @@
 # Jacket screenshots
 
-The following captures use isolated fictional content from the native iced app
-on Linux/Wayland. Downloads are deliberately disabled in these examples.
+These screenshots show the native iced app on Linux/Wayland with fictional music
+and queue entries. Example mode disables downloads.
 
-- `native-song-dark.png`: focused song metadata and cover controls in Jacket Dark.
-- `native-album-compact-light.png`: album review at 600 × 600 in Jacket Light.
-- `native-export-preview-dark.png`: selected album artwork, effective tags and
-  file layout before folder export.
+![Find music in Jacket Dark](native-catalog-dark.png)
 
-These images include the filtered artwork preview correction. Regenerate broad
-qualification captures with `mise run qualify:ui`; see the native workflow and
-artwork-quality records for test evidence and remaining platform acceptance.
+| Screen | Theme | Window |
+| --- | --- | --- |
+| [Song details and cover controls](native-song-dark.png) | Jacket Dark | 1180 × 800 |
+| [Album review and track selection](native-album-compact-light.png) | Jacket Light | 600 × 600 |
+| [Export preview and filenames](native-export-preview-dark.png) | Jacket Dark | 1180 × 800 |
+| [Downloads and retry controls](native-downloads-mocha.png) | Catppuccin Mocha | 1180 × 800 |
+
+The [before-and-after comparison](native-workspace-comparison.jpg) shows search,
+album review, and Downloads. The original screens are on the left.
+
+Run `mise run qualify:ui` to capture the full set of examples across themes and
+window sizes. See the [native UI redesign](../ui-redesign.md) for verification details.

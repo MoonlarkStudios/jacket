@@ -1,5 +1,7 @@
-use crate::app::{App, Message, Panel};
-use crate::settings::{BrowserChoice, FormatChoice};
+use super::components::{self, Emphasis};
+use super::{focus_button, options};
+use crate::app::{App, Message};
+use crate::settings::BrowserChoice;
 use crate::style;
 use crate::theme::{Colors, Preset, Selection};
 use iced::widget::{button, checkbox, column, container, pick_list, row, rule, space, text};
@@ -16,8 +18,8 @@ pub fn appearance(app: &App) -> Element<'_, Message> {
     .width(Length::Fill);
 
     body = body.push(
-        text("Keyboard: 1 Dark · 2 Light · 3 Mocha")
-            .size(11)
+        text("Press 1 for Dark, 2 for Light or 3 for Mocha.")
+            .size(13)
             .color(presentation.colors.text_muted),
     );
     if let Selection::Custom { name, .. } = &app.appearance.theme {
@@ -40,15 +42,25 @@ pub fn appearance(app: &App) -> Element<'_, Message> {
 
     body.push(rule::horizontal(1).style(presentation.line()))
         .push(
-            button("Load theme file…")
-                .padding([10, 14])
-                .on_press_maybe((!app.dialog_open).then_some(Message::ImportTheme))
-                .style(presentation.secondary()),
-        )
-        .push(
-            text("Theme files use the same TOML format as Resonant v2.")
-                .size(12)
-                .color(presentation.colors.text_muted),
+            row![
+                column![
+                    section_title("Custom theme"),
+                    text("Choose a Jacket or Resonant v2 TOML file.")
+                        .size(13)
+                        .color(presentation.colors.text_muted),
+                ]
+                .spacing(5)
+                .width(Length::Fill),
+                components::action(
+                    presentation,
+                    "import-theme",
+                    "Load theme file…",
+                    (!app.dialog_open).then_some(Message::ImportTheme),
+                    Emphasis::Secondary
+                )
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
         )
         .into()
 }
@@ -96,7 +108,7 @@ fn theme_card(app: &App, preset: Preset) -> Element<'_, Message> {
     ]
     .width(Length::Fill);
 
-    button(
+    let card = button(
         column![
             container(preview)
                 .width(Length::Fill)
@@ -121,7 +133,6 @@ fn theme_card(app: &App, preset: Preset) -> Element<'_, Message> {
         .spacing(7)
         .width(Length::Fill),
     )
-    .on_press_maybe((!selected && !app.dialog_open).then_some(Message::ThemePreset(preset)))
     .padding(10)
     .width(Length::Fill)
     .height(142)
@@ -145,8 +156,13 @@ fn theme_card(app: &App, preset: Preset) -> Element<'_, Message> {
             radius: 7.0.into(),
         },
         ..button::Style::default()
-    })
-    .into()
+    });
+    focus_button::wrap(
+        format!("theme-{preset}"),
+        card,
+        (!selected && !app.dialog_open).then_some(Message::ThemePreset(preset)),
+        presentation.colors.accent,
+    )
 }
 
 pub fn settings(app: &App) -> Element<'_, Message> {
@@ -159,33 +175,12 @@ pub fn settings(app: &App) -> Element<'_, Message> {
         .filter(|browser| cfg!(target_os = "macos") || *browser != BrowserChoice::Safari)
         .collect::<Vec<_>>();
     let mut body = column![
-        section_title("Download defaults"),
-        text("Audio format")
-            .size(12)
-            .color(presentation.colors.text_muted),
-        pick_list(
-            FormatChoice::ALL,
-            Some(FormatChoice::from(audio_engine::AudioFormat::from(
-                app.appearance.default_format
-            ))),
-            Message::DefaultFormat,
-        )
-        .text_size(13)
-        .padding(10)
-        .width(Length::Fill),
-        text("Used for new reviews.")
-            .size(12)
-            .color(presentation.colors.text_muted),
-        row![
-            text(app.appearance.theme.label())
-                .size(13)
-                .width(Length::Fill),
-            button("Change theme")
-                .on_press(Message::OpenPanel(Panel::Appearance))
-                .style(presentation.quiet()),
-        ]
-        .spacing(12)
-        .align_y(Alignment::Center),
+        section_title("Audio format for new reviews"),
+        options::format_selector(
+            app,
+            app.appearance.default_format.into(),
+            Message::DefaultFormat
+        ),
         rule::horizontal(1).style(presentation.line()),
         super::destination::settings(app),
         rule::horizontal(1).style(presentation.line()),
@@ -193,13 +188,12 @@ pub fn settings(app: &App) -> Element<'_, Message> {
         text(if app.auth.browser.is_some() {
             "Browser session connected"
         } else {
-            "Public access"
+            "Connect a signed-in profile for links that require your account."
         })
-        .size(13),
-        text("Connect a signed-in profile for links that require your account.")
-            .size(12)
-            .color(presentation.colors.text_muted),
+        .size(12)
+        .color(presentation.colors.text_muted),
         pick_list(browsers, Some(app.browser), Message::Browser)
+            .style(presentation.pick_list())
             .text_size(13)
             .padding(10)
             .width(Length::Fill),
@@ -214,6 +208,7 @@ pub fn settings(app: &App) -> Element<'_, Message> {
                 app.profile.as_ref(),
                 Message::Profile,
             )
+            .style(presentation.pick_list())
             .placeholder("Choose a profile")
             .text_size(13)
             .padding(10)
@@ -223,32 +218,41 @@ pub fn settings(app: &App) -> Element<'_, Message> {
             body = body.push(text(notice).size(12).color(presentation.colors.text_muted));
         }
         let mut actions = row![
-            button("Use profile")
-                .padding([9, 13])
-                .on_press_maybe((enabled && app.profile.is_some()).then_some(Message::UseSession))
-                .style(presentation.primary()),
-            button("Refresh profiles")
-                .padding([9, 13])
-                .on_press_maybe(enabled.then_some(Message::Browser(app.browser)))
-                .style(presentation.secondary()),
+            components::action(
+                presentation,
+                "use-profile",
+                "Use profile",
+                (enabled && app.profile.is_some()).then_some(Message::UseSession),
+                Emphasis::Primary
+            ),
+            components::action(
+                presentation,
+                "refresh-profiles",
+                "Refresh profiles",
+                enabled.then_some(Message::Browser(app.browser)),
+                Emphasis::Secondary
+            ),
         ]
         .spacing(8);
         if app.auth.browser.is_some() && SourceLink::parse(&app.url).is_ok() {
-            actions = actions.push(
-                button("Test link")
-                    .padding([9, 13])
-                    .on_press_maybe(enabled.then_some(Message::TestAccess))
-                    .style(presentation.secondary()),
-            );
+            actions = actions.push(components::action(
+                presentation,
+                "test-access",
+                "Test link",
+                enabled.then_some(Message::TestAccess),
+                Emphasis::Secondary,
+            ));
         }
         body = body.push(actions);
     }
     if app.auth.browser.is_some() {
-        body = body.push(
-            button("Use public access")
-                .on_press_maybe(enabled.then_some(Message::PublicAccess))
-                .style(presentation.quiet()),
-        );
+        body = body.push(components::action(
+            presentation,
+            "public-access",
+            "Use public access",
+            enabled.then_some(Message::PublicAccess),
+            Emphasis::Quiet,
+        ));
     }
 
     body = body
@@ -296,16 +300,23 @@ pub fn settings(app: &App) -> Element<'_, Message> {
         }
     }
     if mode == Mode::Managed {
-        body = body.push(
+        body = body.push(focus_button::wrap_control(
+            "auto-update",
             checkbox(app.downloader_preferences.auto_update)
                 .label("Install downloader updates automatically")
                 .text_size(13)
-                .on_toggle_maybe(enabled.then_some(Message::AutoUpdate)),
-        );
-        let mut actions = row![button("Check for updates")
-            .padding([9, 13])
-            .on_press_maybe(enabled.then_some(Message::CheckDownloader))
-            .style(presentation.secondary()),]
+                .on_toggle_maybe(enabled.then_some(Message::AutoUpdate))
+                .into(),
+            enabled.then_some(Message::AutoUpdate(!app.downloader_preferences.auto_update)),
+            presentation.colors.accent,
+        ));
+        let mut actions = row![components::action(
+            presentation,
+            "check-updates",
+            "Check for updates",
+            enabled.then_some(Message::CheckDownloader),
+            Emphasis::Secondary
+        ),]
         .spacing(8);
         if let Some(status) = app
             .downloader
@@ -316,12 +327,13 @@ pub fn settings(app: &App) -> Element<'_, Message> {
                 || "Install update".into(),
                 |version| format!("Install {version}"),
             );
-            actions = actions.push(
-                button(text(label).size(13))
-                    .padding([9, 13])
-                    .on_press_maybe(enabled.then_some(Message::InstallDownloader))
-                    .style(presentation.primary()),
-            );
+            actions = actions.push(components::action(
+                presentation,
+                "install-update",
+                label,
+                enabled.then_some(Message::InstallDownloader),
+                Emphasis::Primary,
+            ));
         }
         body = body.push(actions);
     } else {
@@ -340,9 +352,13 @@ pub fn settings(app: &App) -> Element<'_, Message> {
         );
     }
 
-    let mut advanced = row![button("Choose executable…")
-        .on_press_maybe(enabled.then_some(Message::PickDownloader))
-        .style(presentation.quiet()),]
+    let mut advanced = row![components::action(
+        presentation,
+        "choose-executable",
+        "Choose executable…",
+        enabled.then_some(Message::PickDownloader),
+        Emphasis::Quiet
+    ),]
     .spacing(8);
     if mode == Mode::Local
         || app
@@ -350,11 +366,13 @@ pub fn settings(app: &App) -> Element<'_, Message> {
             .as_ref()
             .is_some_and(|status| status.using_updated_copy)
     {
-        advanced = advanced.push(
-            button("Reset downloader")
-                .on_press_maybe(enabled.then_some(Message::RestoreDownloader))
-                .style(presentation.quiet()),
-        );
+        advanced = advanced.push(components::action(
+            presentation,
+            "reset-downloader",
+            "Reset downloader",
+            enabled.then_some(Message::RestoreDownloader),
+            Emphasis::Quiet,
+        ));
     }
 
     body.push(advanced)
