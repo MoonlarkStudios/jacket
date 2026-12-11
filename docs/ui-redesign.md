@@ -11,11 +11,18 @@ order people need them.
 The [subsequent workflow pass](native-workflow-verification.md) adds the focused
 song review, exact song album covers and export/cancellation corrections.
 
-A compact header holds application identity, the current theme and settings.
-The source field starts an inspection and exposes song/playlist intent when the
-link contains both. The review hero shows the album cover, title, artist, year,
-track count and duration. An ordered table keeps repeated playlist occurrences
-independently selectable and editable.
+[Find music](screenshots/README.md) accepts search terms or a YouTube link.
+The search field keeps keyboard focus as results appear. Press Down to focus
+the first result, then Tab or Shift+Tab to move through controls. The list
+scrolls to keep the focused control visible.
+
+The header provides access to Appearance, Settings, and Downloads. Open
+Downloads to see recent activity, then choose **Open Downloads** for the full
+queue. Status icons and labels distinguish waiting, saved, and failed items.
+
+When a link includes both a song and a playlist, Jacket offers both choices.
+The review shows the album cover, title, artist, year, track count, and duration.
+Repeated playlist entries can be selected and edited independently.
 
 The review header offers shared album tags and cover controls. Playlists can keep
 individual tags or apply shared album fields. Track edits open beside the list
@@ -26,8 +33,8 @@ editor previews bulk changes before applying them.
 Track order supports single-position moves and moving directly to a numbered
 position. Moves retain the selection for each occurrence and can be undone while
 the review is open. Numbering is a separate action that follows the list within
-each disc. The export inspector groups output kind, audio format and output name.
-At 600 × 600, Export options open in a panel and Preview stays below the review.
+each disc. Choose **Options…** in the review footer to set the output type,
+audio format, and name. **Preview files** opens the export preview.
 
 The file preview shows the artwork selected for the export, effective metadata
 and the actual naming plan. Provisional codec extensions are identified without
@@ -53,7 +60,8 @@ settings change replaces it. See [theme authoring](themes.md).
 
 ## Verification
 
-The current snapshot runner defines 174 cases. In every preset, both window sizes
+The snapshot runner covers search, artist and album pages, and Downloads.
+In every preset, both window sizes
 cover album and playlist workflows including shared tags, quick track edits and
 order. They also cover song review, editing, crop, preview and options,
 long-metadata song review, organized save, preview and music folder settings,

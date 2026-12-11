@@ -1,4 +1,4 @@
-use super::components::{self, CoverContext};
+use super::components::{self, CoverContext, Emphasis};
 use super::{collection_tools, cover_controls, focus_button};
 use crate::app::{App, Message, Panel};
 use crate::editor::Kind;
@@ -9,6 +9,17 @@ use audio_engine::CollectionMode;
 use iced::widget::{button, column, container, row, rule, space, text};
 use iced::{Alignment, Element, Length};
 
+pub(super) const COLLECTION_WIDTH: f32 = 1024.0;
+pub(super) const SONG_WIDTH: f32 = 820.0;
+
+pub(super) fn review_width(app: &App) -> f32 {
+    if app.review.as_ref().is_some_and(|review| review.is_song()) {
+        SONG_WIDTH
+    } else {
+        COLLECTION_WIDTH
+    }
+}
+
 pub fn view(app: &App, compact: bool) -> Element<'_, Message> {
     if app.panel == Panel::SongEditor {
         let p = app.presentation();
@@ -17,11 +28,11 @@ pub fn view(app: &App, compact: bool) -> Element<'_, Message> {
             rule::horizontal(1).style(p.line()),
             container(
                 container(super::song::edit_actions(app))
-                    .max_width(760)
+                    .max_width(SONG_WIDTH)
+                    .padding(if compact { [10, 18] } else { [12, 26] })
                     .width(Length::Fill)
             )
-            .padding(if compact { [10, 18] } else { [12, 28] })
-            .width(Length::Fill)
+            .center_x(Length::Fill)
             .style(move |_| p.surface(p.colors.panel)),
         ]
         .height(Length::Fill)
@@ -41,7 +52,7 @@ pub fn view(app: &App, compact: bool) -> Element<'_, Message> {
         };
         with_review_tools(app, compact, left)
     } else {
-        empty_workspace(app)
+        empty_workspace(app, compact)
     };
     column![content, review_footer(app, compact)]
         .height(Length::Fill)
@@ -91,12 +102,10 @@ pub(super) fn review_footer(app: &App, compact: bool) -> Element<'_, Message> {
             .style(move |_| p.surface(p.colors.panel))
             .into(),
         Panel::Workspace if app.review.is_some() => {
-            let mut bar = container(super::destination::save_bar(app, compact))
-                .padding(if compact { [8, 16] } else { [10, 20] })
+            let bar = container(super::destination::save_bar(app, compact))
+                .padding(if compact { [8, 18] } else { [14, 26] })
+                .max_width(review_width(app))
                 .width(Length::Fill);
-            if app.reviewing_catalog_album() {
-                bar = bar.max_width(super::catalog::ALBUM_PAGE_WIDTH);
-            }
             column![
                 rule::horizontal(1).style(p.line()),
                 container(bar)
@@ -142,10 +151,7 @@ fn collection(app: &App, compact: bool) -> Element<'_, Message> {
             .year
             .filter(|_| shared)
             .map(|year| year.to_string()),
-        Some(format!(
-            "{count} {}",
-            if count == 1 { "track" } else { "tracks" }
-        )),
+        Some(components::track_count(count)),
         (duration > 0.0).then(|| components::duration(duration)),
     ]
     .into_iter()
@@ -153,18 +159,19 @@ fn collection(app: &App, compact: bool) -> Element<'_, Message> {
     .collect::<Vec<_>>()
     .join("  ·  ");
     let mut details = column![
-        text(if album { "Album" } else { "Playlist" })
-            .size(11)
+        text(if album { "ALBUM" } else { "PLAYLIST" })
+            .font(style::semibold())
+            .size(12)
             .color(p.colors.accent),
         iced::widget::tooltip(
             container(
                 text(title)
                     .font(style::semibold())
-                    .size(if compact { 20 } else { 24 })
+                    .size(if compact { 23 } else { 32 })
                     .wrapping(iced::widget::text::Wrapping::None)
             )
             .width(Length::Fill)
-            .height(if compact { 28 } else { 32 })
+            .height(if compact { 31 } else { 42 })
             .clip(true),
             container(text(title).size(13).width(360))
                 .padding(10)
@@ -173,95 +180,23 @@ fn collection(app: &App, compact: bool) -> Element<'_, Message> {
         ),
         container(
             text(metadata)
-                .size(12)
+                .size(if compact { 13 } else { 15 })
                 .color(p.colors.text_muted)
                 .wrapping(iced::widget::text::Wrapping::None)
         )
         .width(Length::Fill)
-        .height(18)
+        .height(21)
         .clip(true),
     ]
     .spacing(if compact { 6 } else { 8 })
     .width(Length::Fill);
-    let idle = !app.busy() && app.panel == Panel::Workspace;
-    let action = |id, label, message| {
-        focus_button::wrap(
-            id,
-            button(text(label).size(12))
-                .padding([5, 7])
-                .style(p.quiet()),
-            idle.then_some(message),
-            p.colors.accent,
-        )
-    };
-    let mut actions = row![].spacing(6).align_y(Alignment::Center);
-    if shared {
-        actions = actions.push(action(
-            "collection-edit-album",
-            "Edit shared tags",
-            Message::OpenEditor(Kind::Album),
-        ));
-    }
-    if !album {
-        actions = actions.push(action(
-            "collection-rename",
-            "Rename playlist",
-            Message::OpenEditor(Kind::PlaylistName),
-        ));
-    }
-    actions = actions.push(action(
-        "collection-tag-mode",
-        if shared {
-            "Use individual tags"
-        } else {
-            "Use shared album tags"
-        },
-        Message::Mode(if shared {
-            ModeChoice::Collection
-        } else {
-            ModeChoice::Album
-        }),
-    ));
-    if !app.example && !review.inspection.warnings.is_empty() {
-        actions = actions.push(
-            button(
-                text(format!(
-                    "{} source {}",
-                    review.inspection.warnings.len(),
-                    if review.inspection.warnings.len() == 1 {
-                        "note"
-                    } else {
-                        "notes"
-                    }
-                ))
-                .size(12)
-                .color(p.colors.warning),
-            )
-            .padding([5, 0])
-            .on_press_maybe(idle.then_some(Message::OpenPanel(Panel::SourceNotes)))
-            .style(p.quiet()),
-        );
-    }
-    if idle && app.example {
-        actions = actions.push(
-            button("Close example")
-                .padding([5, 0])
-                .on_press_maybe((!app.busy()).then_some(Message::ConfirmReset))
-                .style(p.quiet()),
-        );
-    }
     if !app.panel.review_tool() {
-        details = details.push(
-            actions
-                .push(cover_controls::edit_button(app))
-                .wrap()
-                .vertical_spacing(4),
-        );
+        details = details.push(collection_actions(app, review));
     }
     let hero = row![
         components::cover(
             app,
-            if compact { 76.0 } else { 104.0 },
+            if compact { 104.0 } else { 144.0 },
             CoverContext::Source
         ),
         details
@@ -282,29 +217,84 @@ fn collection(app: &App, compact: bool) -> Element<'_, Message> {
         .clip(true)
     } else {
         container(hero)
-            .padding(if compact { [12, 16] } else { [22, 22] })
+            .padding(if compact { [12, 18] } else { [24, 26] })
             .width(Length::Fill)
     };
     let collection = column![
         heading,
         rule::horizontal(1).style(p.line()),
         container(crate::track_list::view(app, compact))
-            .padding(if compact { 12 } else { 16 })
+            .padding(if compact { [10, 18] } else { [16, 26] })
             .height(Length::Fill),
     ]
     .height(Length::Fill)
-    .width(Length::Fill);
-    collection.into()
+    .width(Length::Fill)
+    .max_width(COLLECTION_WIDTH);
+    container(collection).center_x(Length::Fill).into()
 }
 
-fn empty_workspace(app: &App) -> Element<'_, Message> {
+pub(super) fn collection_actions(
+    app: &App,
+    review: &jacket_core::Review,
+) -> Element<'static, Message> {
     let p = app.presentation();
-    let emblem = container(icons::view(Icon::Link, p.colors.accent, 28.0))
-        .padding(14)
-        .style(move |_| p.panel());
-    let title = text("Prepare audio from a link")
-        .size(23)
-        .font(style::semibold());
+    let shared = review.preferences.mode == CollectionMode::Album;
+    let idle = !app.busy() && app.panel == Panel::Workspace && !app.catalog.confirm_replace;
+    let edit = |id, label: &str, kind| {
+        components::action(
+            p,
+            id,
+            label,
+            idle.then_some(Message::OpenEditor(kind)),
+            Emphasis::Secondary,
+        )
+    };
+    let mut actions = row![].spacing(7).align_y(Alignment::Center);
+    if shared {
+        actions = actions.push(edit(
+            "collection-edit-album",
+            "Edit shared tags",
+            Kind::Album,
+        ));
+    }
+    if review.inspection.suggested_mode != CollectionMode::Album {
+        actions = actions.push(edit(
+            "collection-rename",
+            "Rename playlist",
+            Kind::PlaylistName,
+        ));
+    }
+    let (label, mode) = if shared {
+        ("Use individual tags", ModeChoice::Collection)
+    } else {
+        ("Use shared album tags", ModeChoice::Album)
+    };
+    actions = actions
+        .push(cover_controls::edit_button(app))
+        .push(components::action(
+            p,
+            "collection-tag-mode",
+            label,
+            idle.then_some(Message::Mode(mode)),
+            Emphasis::Quiet,
+        ));
+    if !app.example && !review.inspection.warnings.is_empty() {
+        actions = actions.push(focus_button::wrap(
+            "collection-source-notes",
+            button(text("Source notes").size(13).color(p.colors.warning))
+                .padding([8, 10])
+                .style(p.quiet()),
+            idle.then_some(Message::OpenPanel(Panel::SourceNotes)),
+            p.colors.accent,
+        ));
+    }
+    actions.wrap().vertical_spacing(5).into()
+}
+
+fn empty_workspace(app: &App, compact: bool) -> Element<'_, Message> {
+    let p = app.presentation();
+    let emblem = components::record(compact);
+    let title = text("Open a YouTube link").size(29).font(style::semibold());
     let description = text(
         "Add a song, album or playlist. Review its tags and artwork, then save the audio to your library.",
     )
@@ -312,21 +302,25 @@ fn empty_workspace(app: &App) -> Element<'_, Message> {
     .color(p.colors.text_muted)
     .align_x(Alignment::Center)
     .width(Length::Fill);
-    let paste = button(
-        row![
-            icons::view(Icon::Link, p.colors.accent_text, 15.0),
-            text("Paste a link").size(13),
-        ]
-        .spacing(7)
-        .align_y(Alignment::Center),
-    )
-    .padding([11, 18])
-    .on_press_maybe((!app.busy()).then_some(Message::PasteLink))
-    .style(p.primary());
+    let paste = focus_button::wrap(
+        "paste-link",
+        button(
+            row![
+                icons::view(Icon::Link, p.colors.accent_text, 15.0),
+                text("Paste a link").size(13),
+            ]
+            .spacing(7)
+            .align_y(Alignment::Center),
+        )
+        .padding([11, 18])
+        .style(p.primary()),
+        (!app.busy()).then_some(Message::PasteLink),
+        p.colors.accent,
+    );
     let mut content = column![emblem, title, description, paste]
         .spacing(18)
         .align_x(Alignment::Center)
-        .max_width(390);
+        .max_width(450);
     // Fictional data is an explicit developer entry point, never an ordinary CTA.
     if app.example {
         content = content.push(

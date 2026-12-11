@@ -304,7 +304,7 @@ impl Editor {
                     || inherited(review, Field::Year)
                 {
                     body = body.push(
-                        text("Shared fields are set in Edit shared tags.")
+                        text("Use “Edit shared tags” to change album details.")
                             .size(12)
                             .color(p.colors.text_muted),
                     );
@@ -340,10 +340,6 @@ impl Editor {
             .into(),
             _ => self.view(review, p),
         }
-    }
-
-    pub fn has_individual_album_fields(review: &Review) -> bool {
-        !inherited(review, Field::Album) || !inherited(review, Field::AlbumArtist)
     }
 
     fn track_fields<'a>(
@@ -413,15 +409,8 @@ impl Editor {
         review: &'a Review,
         p: crate::style::Presentation,
     ) -> Element<'a, Message> {
-        let heading = match self.kind {
-            Kind::Track(_) => "Edit track tags",
-            Kind::Album => "Album details",
-            Kind::OutputName => "Output name",
-            Kind::PlaylistName => "Playlist name",
-            Kind::Bulk => "Edit selected tracks",
-        };
         let field = |label, value, which, enabled| field(p, label, value, which, enabled);
-        let mut body = Column::new().spacing(12).push(text(heading).size(18));
+        let mut body = Column::new().spacing(12);
         if matches!(self.kind, Kind::Track(_) | Kind::Bulk) {
             if let Some(notice) = inheritance_notice(review) {
                 body = body.push(text(notice).size(12).color(p.colors.text_muted));
@@ -430,12 +419,27 @@ impl Editor {
         match self.kind {
             Kind::Track(_) => body = body.push(self.track_fields(review, p, TrackFields::Modal)),
             Kind::Album => {
-                body=body.push(field("Output name",&self.title,Field::Title,true))
-                    .push(text("Used for the exported file, folder or ZIP.").size(12).color(p.colors.text_muted))
-                    .push(field("Album title",&self.album,Field::Album,true))
-                    .push(field("Album artist",&self.album_artist,Field::AlbumArtist,true))
-                    .push(field("Release year",&self.year,Field::Year,true))
-                    .push(text(if review.preferences.mode==CollectionMode::Album{"These album tags apply to every selected track. Leave a field empty to keep each track’s own value."}else{"Individual tags are active. Switch to shared album tags in Export options to apply these details to every track."}).size(12).color(p.colors.text_muted));
+                let help = if review.preferences.mode == CollectionMode::Album {
+                    "These tags apply to every selected track. Leave a field blank to keep each track’s own value."
+                } else {
+                    "Choose “Use shared album tags” in the review to apply these details to every track."
+                };
+                body = body
+                    .push(field("Output name", &self.title, Field::Title, true))
+                    .push(
+                        text("Used for the exported file, folder or ZIP.")
+                            .size(12)
+                            .color(p.colors.text_muted),
+                    )
+                    .push(field("Album title", &self.album, Field::Album, true))
+                    .push(field(
+                        "Album artist",
+                        &self.album_artist,
+                        Field::AlbumArtist,
+                        true,
+                    ))
+                    .push(field("Release year", &self.year, Field::Year, true))
+                    .push(text(help).size(12).color(p.colors.text_muted));
             }
             Kind::OutputName | Kind::PlaylistName => {
                 body = body
@@ -445,13 +449,8 @@ impl Editor {
             Kind::Bulk => {
                 body = body.push(
                     text(format!(
-                        "{} {} selected",
-                        review.selected.len(),
-                        if review.selected.len() == 1 {
-                            "track"
-                        } else {
-                            "tracks"
-                        }
+                        "{} selected",
+                        crate::view::track_count(review.selected.len())
                     ))
                     .size(12)
                     .color(p.colors.text_muted),
@@ -507,6 +506,7 @@ impl Editor {
                             pick_list(EditAction::ALL, Some(self.actions[index]), move |action| {
                                 Message::Editor(Action::Choose(bulk_field, action))
                             })
+                            .style(p.pick_list())
                             .width(88)
                             .padding([7, 8])
                             .text_size(13),
@@ -664,7 +664,12 @@ fn inheritance_notice(review: &Review) -> Option<String> {
     .into_iter()
     .filter_map(|(field, label)| inherited(review, field).then_some(label))
     .collect();
-    (!fields.is_empty()).then(|| format!("Album details set {}. Edit them there, or clear the shared values to keep each track’s own tags.", fields.join(", ")))
+    (!fields.is_empty()).then(|| {
+        format!(
+            "Shared across tracks — {}. Clear a shared tag to use each track’s own value.",
+            fields.join(", ")
+        )
+    })
 }
 
 fn display_value(value: &str) -> &str {

@@ -108,13 +108,11 @@ warnings and SHA-256 hashes.
 
 ## Native workspace and themes
 
-The workspace uses the same semantic surface hierarchy, Geist typography and
-compact controls as Resonant v2, with Jacket's copper identity. The review keeps
-album artwork and release details beside an ordered track table. A song has its
-own focused view for one recording's tags and cover. Albums share release details;
-playlists retain individual track details. The Export inspector groups the output, format, artwork and tag choices; the file preview
-shows the selected cover, effective tags and filenames before saving. At narrow
-window sizes, Export options open in a panel and Preview remains visible.
+The [native workspace](docs/screenshots/README.md) keeps album artwork and
+release details above the track list. Track editors open beside the list in
+wide windows and below it in narrow ones. A single song has its own view for
+tags and artwork. Choose **Options…** to set the output type, format, and name,
+then **Preview files** to check artwork, tags, and filenames before saving.
 
 Choose **Theme** in the header to select Jacket Dark, Jacket Light or Catppuccin
 Mocha, or load a custom TOML theme. Theme definitions use Resonant v2's version 1

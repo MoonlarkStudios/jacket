@@ -1,9 +1,53 @@
 use crate::app::{App, Message};
 use crate::icons::Icon;
 use crate::{artwork, icons, style::Presentation};
-use audio_engine::ArtworkMode;
-use iced::widget::{column, container, image, text};
+use audio_engine::{ArtworkMode, OutputKind};
+use iced::widget::{button, column, container, image, svg, text};
 use iced::{Border, Element, Length};
+
+#[derive(Clone, Copy)]
+pub(super) enum Emphasis {
+    Primary,
+    Secondary,
+    Quiet,
+}
+
+/// Standard text actions share hit areas, keyboard activation, and focus rings.
+pub(super) fn action(
+    p: Presentation,
+    id: impl Into<iced::advanced::widget::Id>,
+    label: impl Into<String>,
+    message: Option<Message>,
+    emphasis: Emphasis,
+) -> Element<'static, Message> {
+    let control = button(text(label.into()).size(13)).padding([8, 12]);
+    let control = match emphasis {
+        Emphasis::Primary => control.style(p.primary()),
+        Emphasis::Secondary => control.style(p.secondary()),
+        Emphasis::Quiet => control.style(p.quiet()),
+    };
+    super::focus_button::wrap(id, control, message, p.colors.accent)
+}
+
+pub(super) fn output_icon(kind: OutputKind) -> Icon {
+    match kind {
+        OutputKind::File => Icon::File,
+        OutputKind::Folder => Icon::Folder,
+        OutputKind::Zip => Icon::Archive,
+    }
+}
+
+pub fn track_count(count: usize) -> String {
+    format!("{count} {}", if count == 1 { "track" } else { "tracks" })
+}
+
+pub fn record(compact: bool) -> Element<'static, Message> {
+    let width = if compact { 336.0 } else { 444.0 };
+    svg(svg::Handle::from_memory(include_bytes!("record.svg")))
+        .width(width)
+        .height(width / 3.0)
+        .into()
+}
 
 #[derive(Clone, Copy)]
 pub enum CoverContext {
@@ -96,6 +140,7 @@ pub fn raster_cover(
             .width(size)
             .height(size)
             .content_fit(iced::ContentFit::Contain)
+            .border_radius(8)
             .filter_method(iced::widget::image::FilterMethod::Linear)
             .into(),
         size,
@@ -112,7 +157,7 @@ fn cover_frame(content: Element<'_, Message>, size: f32, p: Presentation) -> Ele
             border: Border {
                 color: p.colors.border,
                 width: 1.0,
-                radius: 6.0.into(),
+                radius: 8.0.into(),
             },
             ..p.surface(p.colors.raised)
         })
@@ -134,5 +179,19 @@ pub fn duration(seconds: f64) -> String {
         )
     } else {
         format!("{}:{:02}", seconds / 60, seconds % 60)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::duration;
+
+    #[test]
+    fn track_times_use_the_same_hour_boundary_as_the_review_total() {
+        assert_eq!(duration(59.9), "0:59");
+        assert_eq!(duration(60.0), "1:00");
+        assert_eq!(duration(3599.0), "59:59");
+        assert_eq!(duration(3600.0), "1:00:00");
+        assert_eq!(duration(4029.0), "1:07:09");
     }
 }

@@ -1,7 +1,7 @@
 //! Editors and ordering controls that keep the collection in view.
 use super::focus_button;
 use crate::app::{App, Message};
-use crate::editor::{Action, Editor, Kind};
+use crate::editor::{Action, Kind};
 use crate::style;
 use iced::widget::{button, column, container, row, rule, scrollable, space, text, text_input};
 use iced::{Alignment, Element, Length};
@@ -12,18 +12,11 @@ pub fn editor(app: &App, compact: bool) -> Element<'_, Message> {
     };
     let p = app.presentation();
     let count = review.inspection.tracks.len();
-    let (heading, height) = match editor.kind {
-        Kind::Track(index) => (
-            format!("Track {} of {count}", index + 1),
-            if Editor::has_individual_album_fields(review) {
-                300
-            } else {
-                248
-            },
-        ),
-        Kind::Album => ("Shared album tags".into(), 236),
-        Kind::PlaylistName => ("Rename playlist".into(), 166),
-        _ => ("Edit tags".into(), 294),
+    let heading = match editor.kind {
+        Kind::Track(index) => format!("Track {} of {count}", index + 1),
+        Kind::Album => "Shared album tags".into(),
+        Kind::PlaylistName => "Rename playlist".into(),
+        _ => "Edit tags".into(),
     };
     let body = column![
         text(heading).font(style::semibold()).size(15),
@@ -32,9 +25,15 @@ pub fn editor(app: &App, compact: bool) -> Element<'_, Message> {
     .spacing(10)
     .width(Length::Fill);
     let fields = scrollable(container(body).padding([12, 16]).width(Length::Fill))
+        .id("collection-editor")
         .style(p.scrollbar())
-        .direction(style::scroll_direction())
-        .height(Length::Fill);
+        .direction(style::scroll_direction());
+    // Fit the visible fields, leaving room for the track list and pinned actions.
+    let fields = if compact {
+        container(fields.height(Length::Shrink)).max_height(260)
+    } else {
+        container(fields.height(Length::Fill))
+    };
     let mut buttons = row![tool(
         "cancel-collection-edit",
         "Cancel",
@@ -97,7 +96,7 @@ pub fn editor(app: &App, compact: bool) -> Element<'_, Message> {
     container(content)
         .width(Length::Fill)
         .height(if compact {
-            Length::Fixed(height as f32 + if editor.error.is_some() { 22.0 } else { 0.0 })
+            Length::Shrink
         } else {
             Length::Fill
         })

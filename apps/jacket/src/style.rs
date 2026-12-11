@@ -1,6 +1,6 @@
 //! Widget styles derived from the active semantic palette.
 use crate::theme::{self, Colors, Derived};
-use iced::widget::{button, container, rule, scrollable, text_input};
+use iced::widget::{button, container, pick_list, rule, scrollable, text_input};
 use iced::{Background, Border, Color, Font, Theme};
 
 #[derive(Clone, Copy)]
@@ -46,7 +46,7 @@ impl Presentation {
             border: Border {
                 color: self.colors.border,
                 width: 1.0,
-                radius: 7.0.into(),
+                radius: 12.0.into(),
             },
             ..self.surface(self.colors.panel)
         }
@@ -83,7 +83,7 @@ impl Presentation {
             border: Border {
                 color: self.colors.border,
                 width: border_width,
-                radius: 5.0.into(),
+                radius: 10.0.into(),
             },
             ..button::Style::default()
         }
@@ -107,7 +107,7 @@ impl Presentation {
                     self.colors.accent_text
                 },
                 border: Border {
-                    radius: 5.0.into(),
+                    radius: 7.0.into(),
                     ..Border::default()
                 },
                 ..button::Style::default()
@@ -130,7 +130,7 @@ impl Presentation {
             border: Border {
                 color: self.colors.border,
                 width: 1.0,
-                radius: 5.0.into(),
+                radius: 7.0.into(),
             },
             ..button::Style::default()
         }
@@ -152,7 +152,7 @@ impl Presentation {
                 _ => self.colors.text_muted,
             },
             border: Border {
-                radius: 5.0.into(),
+                radius: 7.0.into(),
                 ..Border::default()
             },
             ..button::Style::default()
@@ -185,9 +185,20 @@ impl Presentation {
                     self.colors.border
                 },
                 width: 1.0,
-                radius: 5.0.into(),
+                radius: 7.0.into(),
             },
             ..button::Style::default()
+        }
+    }
+
+    pub fn filter(self, selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+        move |theme, status| {
+            let mut style = self.choice(selected)(theme, status);
+            style.border = iced::border::rounded(18);
+            if !selected && status == button::Status::Active {
+                style.background = Some(self.colors.raised.into());
+            }
+            style
         }
     }
 
@@ -215,18 +226,38 @@ impl Presentation {
         }
     }
 
+    fn field_border(self, focused: bool, hovered: bool) -> Border {
+        Border {
+            color: if focused {
+                self.colors.accent
+            } else if hovered {
+                self.colors.text_muted
+            } else {
+                theme::blend(self.colors.text_muted, self.colors.panel, 0.45)
+            },
+            width: if focused { 1.5 } else { 1.0 },
+            radius: 7.0.into(),
+        }
+    }
+
+    pub fn pick_list(self) -> impl Fn(&Theme, pick_list::Status) -> pick_list::Style {
+        move |theme, status| pick_list::Style {
+            background: self.colors.background.into(),
+            border: self.field_border(
+                matches!(status, pick_list::Status::Opened { .. }),
+                status == pick_list::Status::Hovered,
+            ),
+            ..pick_list::default(theme, status)
+        }
+    }
+
     pub fn input(self) -> impl Fn(&Theme, text_input::Status) -> text_input::Style {
         move |_, status| text_input::Style {
             background: self.colors.background.into(),
-            border: Border {
-                color: if matches!(status, text_input::Status::Focused { .. }) {
-                    self.colors.accent
-                } else {
-                    theme::blend(self.colors.text_muted, self.colors.panel, 0.75)
-                },
-                width: 1.0,
-                radius: 5.0.into(),
-            },
+            border: self.field_border(
+                matches!(status, text_input::Status::Focused { .. }),
+                status == text_input::Status::Hovered,
+            ),
             icon: self.colors.text_muted,
             placeholder: self.colors.text_muted,
             value: if status == text_input::Status::Disabled {

@@ -3,13 +3,10 @@ use crate::app::{
     App, DownloadAction as Action, Message, Panel, DOWNLOADS_LIST_ID, DOWNLOADS_PANEL_ID,
 };
 use crate::icons::{self, Icon};
-use crate::style;
-use iced::widget::{
-    button, column, container, progress_bar, row, rule, scrollable, space, text, tooltip,
-};
+use crate::{style, theme};
+use iced::widget::{button, column, container, progress_bar, row, rule, scrollable, space, text};
 use iced::{Alignment, Element, Length};
 use jacket_desktop::Download;
-use std::time::Duration;
 
 pub(super) fn trigger(app: &App) -> Element<'_, Message> {
     let count = app.downloads.outstanding();
@@ -23,9 +20,12 @@ pub(super) fn trigger(app: &App) -> Element<'_, Message> {
     } else {
         p.colors.text_muted
     };
-    let mut content = row![icons::view(Icon::Download, color, 17.0)]
-        .spacing(5)
-        .align_y(Alignment::Center);
+    let mut content = row![
+        icons::view(Icon::Download, color, 17.0),
+        text("Downloads").size(13)
+    ]
+    .spacing(5)
+    .align_y(Alignment::Center);
     if count > 0 {
         content = content.push(
             container(text(count.to_string()).size(10).font(style::semibold()))
@@ -45,7 +45,7 @@ pub(super) fn trigger(app: &App) -> Element<'_, Message> {
                 }),
         );
     }
-    let button = focus_button::wrap(
+    focus_button::wrap(
         "open-downloads",
         button(content).padding([6, 9]).style(move |theme, status| {
             if active {
@@ -56,20 +56,7 @@ pub(super) fn trigger(app: &App) -> Element<'_, Message> {
         }),
         enabled.then_some(Message::Downloads(Action::Toggle)),
         p.colors.accent,
-    );
-    if active {
-        return button;
-    }
-    tooltip(
-        button,
-        text("Downloads").size(12),
-        tooltip::Position::Bottom,
     )
-    .delay(Duration::from_millis(500))
-    .gap(5)
-    .padding(6)
-    .style(move |_| p.panel())
-    .into()
 }
 
 pub(super) fn notice(app: &App, label: &str) -> Element<'static, Message> {
@@ -158,11 +145,11 @@ pub(super) fn dropdown(app: &App, width: f32) -> Element<'_, Message> {
         .spacing(8),
     )
     .id(DOWNLOADS_PANEL_ID)
-    .padding(12)
-    .width(width.min(360.0))
+    .padding(16)
+    .width(width.min(390.0))
     .style(move |_| container::Style {
         shadow: iced::Shadow {
-            color: iced::Color::BLACK.scale_alpha(0.28),
+            color: p.derived.scrim.scale_alpha(0.48),
             offset: iced::Vector::new(0.0, 5.0),
             blur_radius: 16.0,
         },
@@ -177,11 +164,16 @@ pub(super) fn page(app: &App, compact: bool) -> Element<'_, Message> {
     let items = &app.downloads.items;
     let mut list = column![].spacing(10).width(Length::Fill);
     if items.is_empty() {
-        list = list.push(
-            text("Downloads you queue will appear here.")
+        let empty = column![
+            icons::view(Icon::Download, p.colors.accent, 32.0),
+            text("No downloads yet").font(style::semibold()).size(19),
+            text("Queue a song, album or playlist to track its progress here.")
                 .size(14)
                 .color(p.colors.text_muted),
-        );
+        ]
+        .spacing(12)
+        .align_x(Alignment::Center);
+        list = list.push(container(empty).center_x(Length::Fill).padding([64, 12]));
     }
     let ordered = items
         .iter()
@@ -199,14 +191,24 @@ pub(super) fn page(app: &App, compact: bool) -> Element<'_, Message> {
 
     let mut body = column![
         control(app, "downloads-back", "Back".into(), Action::Close, true),
-        text("Downloads").font(style::semibold()).size(27),
+        row![
+            text("Downloads").font(style::semibold()).size(28),
+            space::horizontal(),
+            text(match app.downloads.outstanding() {
+                0 => String::new(),
+                count => format!("{count} in queue"),
+            })
+            .size(13)
+            .color(p.colors.text_muted)
+        ]
+        .align_y(Alignment::Center),
     ]
     .spacing(14);
     if let Some(error) = &app.downloads.error {
         body = body.push(text(error).size(13).color(p.colors.danger));
     }
     body = body.push(
-        scrollable(list)
+        scrollable(list.padding(iced::Padding::ZERO.right(12)))
             .id(DOWNLOADS_LIST_ID)
             .width(Length::Fill)
             .height(Length::Fill)
@@ -279,62 +281,67 @@ fn download_row<'a>(app: &'a App, item: &'a Download, compact: bool) -> Element<
         }
         status.into()
     };
-    if compact {
-        let details = column![
-            text(&recipe.plan.title)
-                .size(13)
-                .font(style::semibold())
-                .wrapping(text::Wrapping::None),
-            text(stage)
-                .size(11)
-                .color(if !active && recipe.error.is_some() {
-                    p.colors.warning
-                } else {
-                    p.colors.text_muted
-                })
-                .wrapping(text::Wrapping::None),
-        ]
-        .spacing(3);
-        let mut item = column![row![
-            container(details).clip(true).width(Length::Fill),
-            row(actions).spacing(5)
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),]
-        .spacing(5);
-        if active && recipe.progress.total > 0 && recipe.progress.completed > 0 {
-            item = item.push(
-                progress_bar(
-                    0.0..=recipe.progress.total as f32,
-                    recipe.progress.completed as f32,
-                )
-                .girth(3),
-            );
-        }
-        return container(item).width(Length::Fill).padding([7, 0]).into();
-    }
-    let mut body = column![
-        text(&recipe.plan.title).size(15).font(style::semibold()),
-        text(&recipe.output_path)
-            .size(11)
-            .color(p.colors.text_muted),
+    let (icon, color) = if active {
+        (Icon::Download, p.colors.accent)
+    } else if item.saved() {
+        (Icon::Check, p.colors.success)
+    } else if item.waiting() {
+        (Icon::Clock, p.colors.text_muted)
+    } else if recipe.progress.stage == "cancelled" {
+        (Icon::Close, p.colors.text_muted)
+    } else {
+        (Icon::Info, p.colors.warning)
+    };
+    let marker = container(icons::view(icon, color, if compact { 16.0 } else { 20.0 }))
+        .center(if compact { 30 } else { 40 })
+        .style(move |_| container::Style {
+            border: iced::border::rounded(24),
+            ..p.surface(theme::blend(color, p.colors.panel, 0.12))
+        });
+    let wrapping = if compact {
+        text::Wrapping::None
+    } else {
+        text::Wrapping::WordOrGlyph
+    };
+    let mut details = column![
+        text(&recipe.plan.title)
+            .size(if compact { 13 } else { 16 })
+            .font(style::semibold())
+            .wrapping(wrapping),
         text(stage)
-            .size(12)
-            .color(if !active && recipe.error.is_some() {
-                p.colors.warning
-            } else {
-                p.colors.text
-            }),
+            .size(if compact { 12 } else { 13 })
+            .color(color)
+            .wrapping(wrapping),
     ]
-    .spacing(5);
+    .spacing(4);
+    if !compact {
+        details = details.push(
+            text(&recipe.output_path)
+                .size(12)
+                .color(p.colors.text_muted)
+                .wrapping(text::Wrapping::WordOrGlyph),
+        );
+    }
+    let mut body = column![row![
+        marker,
+        container(details).width(Length::Fill).clip(true),
+        row(actions).spacing(7),
+    ]
+    .spacing(if compact { 9 } else { 14 })
+    .align_y(Alignment::Center)]
+    .spacing(9)
+    .width(Length::Fill);
     if active && recipe.progress.total > 0 && recipe.progress.completed > 0 {
         body = body.push(
             progress_bar(
                 0.0..=recipe.progress.total as f32,
                 recipe.progress.completed as f32,
             )
-            .girth(3),
+            .girth(4),
         );
+    }
+    if compact {
+        return container(body).width(Length::Fill).padding([10, 4]).into();
     }
     if active && recipe.progress.total > 1 {
         body = body.push(
@@ -351,7 +358,12 @@ fn download_row<'a>(app: &'a App, item: &'a Download, compact: bool) -> Element<
         .as_deref()
         .filter(|_| !active && !item.waiting())
     {
-        body = body.push(text(error).size(12).color(p.colors.text_muted));
+        body = body.push(
+            text(error)
+                .size(13)
+                .color(p.colors.text_muted)
+                .wrapping(text::Wrapping::WordOrGlyph),
+        );
     }
     if let Some(result) = &item.result {
         for warning in &result.warnings {
@@ -365,8 +377,8 @@ fn download_row<'a>(app: &'a App, item: &'a Download, compact: bool) -> Element<
                 .color(p.colors.text_muted),
         );
     }
-    container(body.push(row![space::horizontal(), row(actions).spacing(6)]))
-        .padding(11)
+    container(body)
+        .padding(16)
         .width(Length::Fill)
         .style(move |_| p.panel())
         .into()
@@ -382,8 +394,8 @@ fn control<'a>(
     let p = app.presentation();
     focus_button::wrap(
         id,
-        button(text(label).size(12))
-            .padding([5, 9])
+        button(text(label).size(13))
+            .padding([7, 10])
             .style(p.secondary()),
         enabled.then_some(Message::Downloads(action)),
         p.colors.accent,

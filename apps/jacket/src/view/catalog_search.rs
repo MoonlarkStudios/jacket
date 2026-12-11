@@ -10,7 +10,7 @@ use jacket_desktop::catalog::SearchKind;
 use jacket_desktop::youtube_music::{Album, SearchHit, SearchItem as YouTubeItem, Song};
 
 const CARD_BORDER_INSET: f32 = 1.0;
-const CARD_TEXT_INSET: f32 = 8.0;
+const CARD_TEXT_INSET: f32 = 11.0;
 const ARTIST_TILE_WIDTH: f32 = 104.0;
 const ARTIST_TILE_SPACING: f32 = 10.0;
 
@@ -22,9 +22,9 @@ pub(super) fn filters(app: &App) -> Element<'_, Message> {
             let label = filter.map_or("All", SearchKind::label);
             bar.push(super::focus_button::wrap(
                 format!("catalog-filter-{label}"),
-                button(label)
-                    .padding([6, 12])
-                    .style(p.choice(app.catalog.filter == filter)),
+                button(text(label).size(13).font(style::semibold()))
+                    .padding([7, 16])
+                    .style(p.filter(app.catalog.filter == filter)),
                 (!app.busy() && !app.catalog.confirm_replace)
                     .then_some(Message::Catalog(Action::Filter(filter))),
                 p.colors.accent,
@@ -38,16 +38,8 @@ pub(super) fn view(app: &App, compact: bool, width: f32) -> Element<'_, Message>
     let catalog = &app.catalog;
     let artist_page = catalog.artist();
     let has_more_releases = artist_page.is_some_and(|page| page.has_more_releases);
-    if artist_page.is_none() {
-        if catalog.query.trim().is_empty() {
-            return text("Search YouTube Music to find a release or recording.")
-                .size(15)
-                .color(p.colors.text_muted)
-                .into();
-        }
-        if catalog.query.trim() != catalog.searched {
-            return space().into();
-        }
+    if artist_page.is_none() && catalog.query.trim() != catalog.searched {
+        return space().into();
     }
 
     let compact_results = compact && artist_page.is_none();
@@ -337,7 +329,7 @@ fn album_card<'a>(app: &'a App, album: &'a Album, card_width: f32) -> Element<'a
     );
     let cover_edge = (card_width - 2.0 * CARD_BORDER_INSET).max(0.0);
     let body = column![
-        thumbnail_with_radius(app, cover, None, cover_edge, border::top(4.0)),
+        thumbnail_with_radius(app, cover, None, cover_edge, border::top(9.0)),
         container(
             column![
                 text(&album.title).size(14).font(style::semibold()),

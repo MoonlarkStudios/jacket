@@ -61,7 +61,7 @@ pub fn view<'a>(app: &'a App, receipt: &'a Receipt, compact: bool) -> Element<'a
     if output.output_kind != OutputKind::File {
         let count = output.track_count;
         let label = output.album_save.as_ref().map_or_else(
-            || format!("{count} {}", if count == 1 { "track" } else { "tracks" }),
+            || components::track_count(count),
             |album| format!("{} added · {} already there", album.added, album.kept),
         );
         heading = heading.push(text(label).size(13).color(p.colors.text_muted));
@@ -185,6 +185,7 @@ pub fn view<'a>(app: &'a App, receipt: &'a Receipt, compact: bool) -> Element<'a
                 .center_x(Length::Fill)
                 .padding(if compact { 18 } else { 32 }),
         )
+        .id("receipt")
         .style(p.scrollbar())
         .direction(style::scroll_direction())
         .width(Length::Fill),

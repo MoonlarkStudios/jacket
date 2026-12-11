@@ -2,7 +2,7 @@
 use crate::app::{App, Message, Panel};
 use crate::editor::Kind;
 use crate::theme;
-use crate::view::focus_button;
+use crate::view::{duration, focus_button};
 use audio_engine::Inspection;
 use iced::widget::text::Wrapping;
 use iced::widget::{
@@ -15,6 +15,9 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 pub const ROW_HEIGHT: f32 = 52.0;
+const HEADER_HEIGHT: f32 = 30.0;
+const TIME_WIDTH: f32 = 62.0;
+const CHECK_SIZE: f32 = 16.0;
 const OVERSCAN: usize = 3;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -61,30 +64,30 @@ fn table<'a>(
     let p = app.presentation();
     let arranging = review.is_some() && app.panel == Panel::TrackOrder;
     let enabled = review.is_some() && !app.busy() && app.panel == Panel::Workspace;
-    let show_time = !compact || (app.catalog.visible && app.catalog.album().is_some());
+
     let count = inspection.tracks.len();
-    let mut toolbar = row![text("Track list").size(14).font(crate::style::semibold())];
+    let mut toolbar = row![text("Track list").size(16).font(crate::style::semibold())];
     if let Some(review) = review {
         let all_selected = count > 0 && review.selected.len() == count;
         toolbar = row![
             focus_button::wrap_control(
                 "review-select-all",
                 checkbox(all_selected)
-                    .size(14)
+                    .size(CHECK_SIZE)
                     .label("Select all")
-                    .text_size(12)
+                    .text_size(13)
                     .on_toggle_maybe((enabled && count > 0).then_some(Message::SelectAll))
                     .into(),
                 (enabled && count > 0).then_some(Message::SelectAll(!all_selected)),
                 p.colors.accent,
             ),
-            text(format!("{} selected", review.selected.len()))
+            text(format!("{} of {count} selected", review.selected.len()))
                 .size(12)
                 .color(p.colors.text_muted),
             space::horizontal(),
             focus_button::wrap(
                 "collection-edit-selected",
-                button(text("Edit selected").size(12))
+                button(text("Edit selected").size(13))
                     .padding([5, 8])
                     .style(p.quiet()),
                 (enabled && !review.selected.is_empty()).then_some(Message::OpenEditor(Kind::Bulk)),
@@ -92,7 +95,7 @@ fn table<'a>(
             ),
             focus_button::wrap(
                 "open-track-order",
-                button(text("Track order…").size(12))
+                button(text("Track order…").size(13))
                     .padding([5, 8])
                     .style(p.secondary()),
                 (enabled && count > 1).then_some(Message::OpenPanel(Panel::TrackOrder)),
@@ -102,12 +105,14 @@ fn table<'a>(
         .spacing(12)
         .align_y(Alignment::Center);
         if review.can_undo_bulk() && !arranging {
-            toolbar = toolbar.push(
+            toolbar = toolbar.push(focus_button::wrap(
+                "undo-bulk",
                 button(text("Undo edit").size(12))
                     .padding([5, 8])
-                    .on_press_maybe(enabled.then_some(Message::UndoBulk))
                     .style(p.quiet()),
-            );
+                enabled.then_some(Message::UndoBulk),
+                p.colors.accent,
+            ));
         }
     }
     if arranging {
@@ -131,33 +136,42 @@ fn table<'a>(
         let range = visible_rows(
             count,
             app.track_scroll,
-            (size.height - 26.0).max(ROW_HEIGHT),
+            (size.height - HEADER_HEIGHT).max(ROW_HEIGHT),
         );
-        let artist_width = (size.width * 0.25).clamp(90.0, 170.0);
-        let number_width = if arranging && count >= 10_000 { 36 } else { 28 };
-        let mut headings = row![
-            space().width(18),
-            text("#").size(10).width(number_width),
-            text(if compact { "Track" } else { "Title" })
-                .size(10)
-                .width(Length::Fill)
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center);
-        if !compact {
-            headings = headings.push(text("Artist").size(10).width(artist_width));
+        // A side editor can leave a wide window with a compact table.
+        let stacked = compact || size.width < 680.0;
+        let artist_width = (size.width * 0.30).clamp(140.0, 300.0);
+        let number_width = if count >= 10_000 { 40 } else { 28 };
+        let mut headings = row![].spacing(10).align_y(Alignment::Center);
+        if review.is_some() {
+            headings = headings.push(space().width(CHECK_SIZE));
         }
-        if show_time {
-            headings = headings.push(text("Time").size(10).width(42));
+        headings = headings.push(text("#").size(12).width(number_width)).push(
+            text(if stacked { "Track" } else { "Title" })
+                .size(12)
+                .width(Length::Fill),
+        );
+        if !stacked {
+            headings = headings.push(text("Artist").size(12).width(artist_width));
         }
-        headings = headings.push(space().width(if arranging { 124 } else { 40 }));
+        headings = headings.push(
+            text("Time")
+                .size(12)
+                .width(TIME_WIDTH)
+                .align_x(Alignment::End),
+        );
+        if review.is_some() {
+            headings = headings.push(space().width(if arranging { 124 } else { 48 }));
+        }
         let header = container(headings)
-            .padding([5, 12])
+            .padding([0, 14])
+            .align_y(Alignment::Center)
             .width(Length::Fill)
-            .height(26)
+            .height(HEADER_HEIGHT)
             .style(move |_| container::Style {
                 text_color: Some(p.colors.text_muted),
                 background: Some(p.colors.panel.into()),
+                border: iced::border::rounded(iced::border::top(8)),
                 ..container::Style::default()
             });
         let mut list = keyed::Column::new().width(Length::Fill).spacing(0);
@@ -179,16 +193,16 @@ fn table<'a>(
                 )
             };
             let title = text(single_line(&track.metadata.title))
-                .size(13)
+                .size(14)
                 .width(Length::Fill)
                 .height(18)
                 .wrapping(Wrapping::None);
-            let labels: Element<'_, Message> = if compact {
+            let labels: Element<'_, Message> = if stacked {
                 column![
                     title,
                     text(single_line(&track.metadata.artist))
-                        .size(11)
-                        .height(15)
+                        .size(12)
+                        .height(16)
                         .width(Length::Fill)
                         .wrapping(Wrapping::None)
                         .color(p.colors.text_muted)
@@ -200,41 +214,38 @@ fn table<'a>(
                 title.into()
             };
             let selected = review.is_some_and(|review| review.selected.contains(&index));
-            let selection: Element<'_, Message> = if review.is_some() {
-                focus_button::wrap_control(
+            let mut line = row![].spacing(10).align_y(Alignment::Center);
+            if review.is_some() {
+                line = line.push(focus_button::wrap_control(
                     format!("review-select-track-{index}"),
                     checkbox(selected)
-                        .size(14)
+                        .size(CHECK_SIZE)
                         .on_toggle_maybe(
                             enabled.then_some(move |selected| Message::Toggle(index, selected)),
                         )
                         .into(),
                     enabled.then_some(Message::Toggle(index, !selected)),
                     p.colors.accent,
+                ));
+            }
+            line = line
+                .push(
+                    container(
+                        text(number)
+                            .size(12)
+                            .width(number_width)
+                            .wrapping(Wrapping::None)
+                            .color(p.colors.text_muted),
+                    )
+                    .width(number_width)
+                    .clip(true),
                 )
-            } else {
-                space().width(14).into()
-            };
-            let mut line = row![
-                selection,
-                container(
-                    text(number)
-                        .size(11)
-                        .width(number_width)
-                        .wrapping(Wrapping::None)
-                        .color(p.colors.text_muted)
-                )
-                .width(number_width)
-                .clip(true),
-                container(labels).width(Length::Fill).clip(true),
-            ]
-            .spacing(10)
-            .align_y(Alignment::Center);
-            if !compact {
+                .push(container(labels).width(Length::Fill).clip(true));
+            if !stacked {
                 line = line.push(
                     container(
                         text(single_line(&track.metadata.artist))
-                            .size(12)
+                            .size(13)
                             .width(artist_width)
                             .wrapping(Wrapping::None)
                             .color(p.colors.text_muted),
@@ -243,24 +254,18 @@ fn table<'a>(
                     .clip(true),
                 );
             }
-            if show_time {
-                let duration = track
-                    .duration
-                    .filter(|duration| duration.is_finite() && *duration >= 0.0)
-                    .map(|duration| format!("{}:{:02}", duration as u64 / 60, duration as u64 % 60))
-                    .unwrap_or_else(|| "—".into());
-                line = line.push(
-                    container(
-                        text(duration)
-                            .size(11)
-                            .width(42)
-                            .wrapping(Wrapping::None)
-                            .color(p.colors.text_muted),
-                    )
-                    .width(42)
-                    .clip(true),
-                );
-            }
+            let time = track
+                .duration
+                .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
+                .map_or_else(|| "—".to_owned(), duration);
+            line = line.push(
+                text(time)
+                    .size(13)
+                    .width(TIME_WIDTH)
+                    .align_x(Alignment::End)
+                    .wrapping(Wrapping::None)
+                    .color(p.colors.text_muted),
+            );
             line = if arranging {
                 line.push(
                     row![
@@ -288,21 +293,23 @@ fn table<'a>(
                         } else {
                             "Edit"
                         })
-                        .size(11),
+                        .size(12)
+                        .width(Length::Fill)
+                        .center(),
                     )
-                    .padding([5, 7])
-                    .width(40)
+                    .padding([7, 6])
+                    .width(48)
                     .style(p.quiet()),
                     enabled.then_some(Message::OpenEditor(Kind::Track(index))),
                     p.colors.accent,
                 ))
             } else {
-                line.push(space().width(40))
+                line
             };
             let active =
                 editor_track == Some(index) || (arranging && app.arranged_track == Some(index));
             let row_surface = container(line)
-                .padding([6, 12])
+                .padding([5, 14])
                 .height(ROW_HEIGHT - 1.0)
                 .width(Length::Fill)
                 .align_y(Alignment::Center)
@@ -311,8 +318,8 @@ fn table<'a>(
                     background: (selected || active).then(|| {
                         theme::blend(
                             p.colors.accent,
-                            p.colors.panel,
-                            if active { 0.19 } else { 0.055 },
+                            p.colors.background,
+                            if active { 0.19 } else { 0.035 },
                         )
                         .into()
                     }),
@@ -358,8 +365,8 @@ fn table<'a>(
     .height(Length::Fill);
     column![
         container(toolbar)
-            .padding([0, 12])
-            .height(28)
+            .padding([0, 14])
+            .height(32)
             .align_y(Alignment::Center),
         viewport
     ]
