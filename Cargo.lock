@@ -304,6 +304,7 @@ dependencies = [
  "hex",
  "libc",
  "lofty",
+ "ogg_pager",
  "reqwest",
  "serde",
  "serde_json",
