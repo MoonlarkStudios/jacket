@@ -94,16 +94,16 @@ pub fn downloader(tools: &Toolchain, auth: &AuthOptions) -> Result<Command> {
     }
     if let Some(browser) = &auth.browser {
         let profile = auth.browser_profile_path.as_ref().ok_or_else(|| EngineError::Invalid(
-            "Choose your browser profile in Session settings before continuing. Jacket will not select a different account automatically.".into(),
+            "Choose your browser profile in Settings → Access before continuing. Jacket will not select a different account automatically.".into(),
         ))?;
         let path = profile.to_str().filter(|value| !value.contains("::") && !value.chars().any(char::is_control))
-            .ok_or_else(|| EngineError::Invalid("This browser profile path is not supported. Choose another profile in Session settings.".into()))?;
+            .ok_or_else(|| EngineError::Invalid("This browser profile path is not supported. Choose another profile in Settings → Access.".into()))?;
         let mut specification = format!("{}:{path}", browser.as_str());
         if *browser == Browser::Firefox {
             let container = auth.browser_container.as_deref().unwrap_or("none");
             if container.contains("::") || container.chars().any(char::is_control) {
                 return Err(EngineError::Invalid(
-                    "Choose a supported Firefox container in Session settings.".into(),
+                    "Choose a supported Firefox container in Settings → Access.".into(),
                 ));
             }
             specification.push_str(&format!("::{container}"));

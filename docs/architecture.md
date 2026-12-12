@@ -86,6 +86,13 @@ export choices, session identity and revision. Atomic replacement and directory
 synchronization protect committed records. Tombstones and retired identities
 prevent old saves from reviving discarded or completed work.
 
+New reviews capture the default location and active library rule alongside the
+audio format. Older reviews can omit the destination. Jacket saves their current
+destination before writing new defaults so a restart cannot silently apply a
+change. One-time folder overrides live in memory until queueing. Before accepting
+a job, the desktop service checks write access to the existing parent directory
+without creating library folders. A fully matched album needs no new files.
+
 Export jobs persist their plan, destination and progress in a private job cache.
 The engine keeps completed source downloads available for retry without publishing
 partial output. On success, completion writes a terminal checkpoint, conditionally

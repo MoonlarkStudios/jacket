@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 THEMES = ('dark', 'light', 'mocha')
 ALBUM_PANELS = (
     None, 'preview', 'settings', 'appearance', 'options', 'editor', 'bulk', 'crop',
-    'shared-tags', 'track-order',
+    'shared-tags', 'track-order', 'location', 'access', 'advanced',
 )
 
 
@@ -34,6 +34,7 @@ def capture_cases():
                     flags = [f'--{scenario}'] + (['--panel', panel] if panel else [])
                     yield compact, theme, name, flags
             yield compact, theme, 'long-song', ['--song', '--long']
+            yield compact, theme, 'organized-album', ['--organized', '--panel', 'catalog-album-review']
             yield compact, theme, 'organized-song', ['--song', '--organized']
             yield compact, theme, 'organized-preview', ['--song', '--organized', '--panel', 'preview']
             yield compact, theme, 'music-folder', ['--song', '--organized', '--panel', 'music-folder']

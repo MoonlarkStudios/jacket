@@ -1,5 +1,7 @@
 use super::catalog::{Catalog as AlbumCatalog, CatalogAction};
-use super::destination::{MusicFolder, MusicFolderEditor};
+use super::download_settings::{
+    DownloadSettings, ReviewDestination, SettingsAction, SettingsDraft,
+};
 use super::downloads::{DownloadAction, Downloads};
 use super::intake::{Intake, IntakeCoverRequest};
 use super::receipt::{Receipt, Recording};
@@ -9,6 +11,7 @@ use crate::settings::{
 };
 use audio_engine::{AuthOptions, ExportPlan, ExportPreview, ProgressEvent};
 use iced::window;
+use jacket_core::MusicFolder;
 use jacket_core::{CompletionIdentity, Review, SourceIntent};
 use jacket_desktop::artwork_assets::Asset;
 use jacket_desktop::browser_sessions::Catalog;
@@ -23,8 +26,10 @@ use std::time::Instant;
 pub enum Panel {
     Workspace,
     Settings,
-    MusicFolder,
+    Location,
     Appearance,
+    Access,
+    Advanced,
     Options,
     SourceNotes,
     Preview,
@@ -40,6 +45,13 @@ pub enum Panel {
 }
 
 impl Panel {
+    pub fn settings(self) -> bool {
+        matches!(
+            self,
+            Self::Settings | Self::Appearance | Self::Access | Self::Advanced
+        )
+    }
+
     pub fn inline_editor(self) -> bool {
         matches!(self, Self::SongEditor | Self::CollectionEditor)
     }
@@ -68,7 +80,8 @@ pub struct Boot {
     pub(super) downloads: Vec<Download>,
     pub(super) appearance: Appearance,
     pub(super) appearance_valid: bool,
-    pub(super) music_folder: Option<MusicFolder>,
+    pub(super) defaults: DownloadSettings,
+    pub(super) folders: jacket_desktop::UserFolders,
     pub(super) downloader_preferences: downloader_updates::Preferences,
     pub(super) warning: Option<String>,
 }
@@ -114,15 +127,7 @@ pub enum Message {
     AlbumScanned(u64, Result<audio_engine::AlbumPreview, String>),
     ScanAlbumFolder,
     Destination(Result<Option<PathBuf>, String>),
-    OpenMusicFolder,
-    PickMusicFolder,
-    ChooseMusicRoot,
-    MusicRootPicked(Result<Option<PathBuf>, String>),
-    TogglePathRule,
-    MusicRule(String),
-    ApplyMusicFolder,
-    ClearMusicFolder,
-    MusicFolderSaved(Result<Option<MusicFolder>, String>),
+    Settings(SettingsAction),
     Cancel,
     Saved(CompletionIdentity, Result<bool, String>),
     DismissError,
@@ -163,7 +168,6 @@ pub enum Message {
     ThemeShortcut(crate::theme::Preset),
     FocusNext,
     FocusPrevious,
-    DefaultFormat(FormatChoice),
     AppearanceSaved(Result<(), String>),
     CheckDownloader,
     InstallDownloader,
@@ -218,6 +222,7 @@ pub(super) struct SuspendedReview {
     pub(super) track_scroll: f32,
     pub(super) result: Option<Receipt>,
     pub(super) appearance: Appearance,
+    pub(super) destination: ReviewDestination,
 }
 
 pub struct TrackPositionEdit {
@@ -250,8 +255,10 @@ pub struct App {
     pub error: Option<String>,
     pub notice: Option<String>,
     pub appearance: Appearance,
-    pub music_folder: Option<MusicFolder>,
-    pub music_folder_editor: Option<MusicFolderEditor>,
+    pub defaults: DownloadSettings,
+    pub folders: jacket_desktop::UserFolders,
+    pub destination: ReviewDestination,
+    pub settings_draft: Option<SettingsDraft>,
     pub theme: crate::theme::ResolvedTheme,
     pub display_scale: f32,
     pub(super) owned_rasters: std::collections::BTreeMap<String, crate::artwork::Raster>,

@@ -16,7 +16,7 @@ The search field keeps keyboard focus as results appear. Press Down to focus
 the first result, then Tab or Shift+Tab to move through controls. The list
 scrolls to keep the focused control visible.
 
-The header provides access to Appearance, Settings, and Downloads. Open
+The header provides access to Settings and Downloads. Open
 Downloads to see recent activity, then choose **Open Downloads** for the full
 queue. Status icons and labels distinguish waiting, saved, and failed items.
 
@@ -42,6 +42,31 @@ pretending a download has already resolved them. Audio files, folders and ZIPs
 keep their distinct contents. Choosing no artwork suppresses the cover from the
 export presentation. Modal actions remain outside the scrolling content.
 
+## Destinations and settings
+
+The review and preview share a **Save to** control. It shows the output path
+or explains when Jacket will ask for a location. **For this download** changes
+only the current review. The new destination appears before queueing. A one-time
+folder bypasses library matching. The dialog shows the current destination and
+an option to return to the review’s original location. The queue keeps the
+chosen destination through interruption and retry.
+
+**Settings → Downloads** groups the ordinary location, optional music library
+and audio format in one draft. A new profile uses the system Downloads folder
+when available. Existing libraries keep their rule and ask where to put ZIPs
+and playlist folders. The library example uses the first selected track's tags,
+falling back to a sample when no track is selected.
+
+The tabs and action footer stay visible as the settings scroll. A download error
+stays in the footer across tabs, with **Review downloads** to return to the edit.
+**Cancel** discards the download draft. **Appearance**, **Access** and **Advanced**
+contain theme, browser access and downloader controls that take effect immediately.
+
+**Apply to this review** offers only the location, library or format changes in
+the latest save. **Dismiss** keeps the review’s choices across restarts. A format
+change leaves a one-time folder in place. If applying a new location would
+replace that folder, Jacket says so before the user applies the change.
+
 ## Appearance
 
 Three compiled presets cover Jacket Dark, Jacket Light and Catppuccin Mocha.
@@ -64,7 +89,7 @@ The snapshot runner covers search, artist and album pages, and Downloads.
 In every preset, both window sizes
 cover album and playlist workflows including shared tags, quick track edits and
 order. They also cover song review, editing, crop, preview and options,
-long-metadata song review, organized save, preview and music folder settings,
+long-metadata song review, ordinary and organized destinations, all four settings sections,
 song and album completion, and song and playlist lookup.
 Normal-size welcome and 10,000-entry
 list cases complete the matrix. Additional `--theme-file` captures exercise a

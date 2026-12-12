@@ -125,7 +125,7 @@ pub fn view(app: &App, compact: bool) -> Element<'_, Message> {
         // The footer already shows the whole organized path and its format.
         return with_warnings(body, preview, p).into();
     }
-    let organized = app.is_album_folder() && app.music_folder.is_some() && !app.example;
+    let organized = app.is_album_folder() && app.library().is_some() && !app.example;
     let album = if organized {
         match app.album_folder_preview() {
             Some(Ok(album)) => Some(album),
@@ -185,7 +185,7 @@ pub fn view(app: &App, compact: bool) -> Element<'_, Message> {
     );
     if album.is_some_and(|album| album.kept() > 0) {
         body = body.push(
-            text("Kept tracks retain their format, tags, and artwork. Use Queue As… to apply your settings to every selected track.")
+            text("Kept tracks retain their format, tags, and artwork. Choose another folder to save a separate copy of every selected track.")
                 .size(12)
                 .color(p.colors.text_muted),
         );
@@ -480,7 +480,7 @@ fn display_filename(path: &str, provisional: bool) -> (&str, Option<&'static str
 fn output_label(kind: OutputKind) -> &'static str {
     match kind {
         OutputKind::File => "Audio file",
-        OutputKind::Folder => "Music folder",
+        OutputKind::Folder => "Folder",
         OutputKind::Zip => "ZIP archive",
     }
 }

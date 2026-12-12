@@ -753,6 +753,7 @@ mod tests {
                 shared_artwork: None,
                 shared_artwork_asset: None,
                 output_kind: audio_engine::OutputKind::Zip,
+                destination: None,
             },
         };
         Store::default().save(&drafts, draft).unwrap();

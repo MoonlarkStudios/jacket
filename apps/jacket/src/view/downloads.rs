@@ -63,7 +63,10 @@ pub(super) fn notice(app: &App, label: &str) -> Element<'static, Message> {
     let p = app.presentation();
     container(
         row![
-            text(label.to_owned()).size(13).width(Length::Fill),
+            text(super::destination::shorten(label, 94))
+                .size(13)
+                .width(Length::Fill)
+                .wrapping(text::Wrapping::WordOrGlyph),
             control(
                 app,
                 "view-downloads",
@@ -261,7 +264,16 @@ fn download_row<'a>(app: &'a App, item: &'a Download, compact: bool) -> Element<
     } else {
         let status = if item.saved() {
             if item.can_reveal {
-                action("Open files", "open", Action::Reveal(id.clone()), enabled);
+                action(
+                    if item.recipe.plan.output_kind == audio_engine::OutputKind::Folder {
+                        "Open folder"
+                    } else {
+                        "Show in folder"
+                    },
+                    "open",
+                    Action::Reveal(id.clone()),
+                    enabled,
+                );
             }
             "Saved"
         } else if item.waiting() {
@@ -314,7 +326,15 @@ fn download_row<'a>(app: &'a App, item: &'a Download, compact: bool) -> Element<
             .wrapping(wrapping),
     ]
     .spacing(4);
-    if !compact {
+    if compact {
+        let path = super::destination::shorten(&recipe.output_path, 35);
+        details = details.push(
+            text(path)
+                .size(11)
+                .color(p.colors.text_muted)
+                .wrapping(text::Wrapping::WordOrGlyph),
+        );
+    } else {
         details = details.push(
             text(&recipe.output_path)
                 .size(12)

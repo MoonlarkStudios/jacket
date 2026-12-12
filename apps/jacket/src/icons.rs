@@ -6,7 +6,7 @@ use iced::{Color, Element};
 #[derive(Clone, Copy)]
 pub enum Icon {
     Settings,
-    Palette,
+    ChevronDown,
     Link,
     Search,
     ArrowRight,
@@ -28,9 +28,7 @@ pub fn view(icon: Icon, color: Color, size: f32) -> Element<'static, Message> {
         Icon::Settings => {
             r#"<path d="M12 8v.01M6 4h12M6 12h12M6 20h12"/><circle cx="8" cy="4" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="20" r="2"/>"#
         }
-        Icon::Palette => {
-            r#"<path d="M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1.5-3.3 1.5 1.5 0 0 1 1-2.7H18a4 4 0 0 0 4-4c0-4.4-4.5-8-10-8Z"/><circle cx="7" cy="11" r=".8"/><circle cx="10" cy="7" r=".8"/><circle cx="15" cy="7" r=".8"/>"#
-        }
+        Icon::ChevronDown => r#"<path d="m6 9 6 6 6-6"/>"#,
         Icon::Link => {
             r#"<path d="m10 13 4-4m-6 6-2 2a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m4 2 2-2a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0" transform="translate(2 0) scale(.9)"/>"#
         }

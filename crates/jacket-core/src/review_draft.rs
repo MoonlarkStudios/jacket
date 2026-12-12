@@ -50,6 +50,9 @@ impl ReviewDraft {
             revision: self.revision,
         }
         .validate()?;
+        if let Some(destination) = &self.preferences.destination {
+            destination.validate()?;
+        }
         if self.schema_version != 1 {
             return Err("This saved review needs a newer version of Jacket.".into());
         }

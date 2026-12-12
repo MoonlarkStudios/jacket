@@ -86,6 +86,7 @@ impl App {
         self.pending_plan = None;
         SuspendedReview {
             review: self.review.take(),
+            destination: std::mem::take(&mut self.destination),
             url: self.url.clone(),
             cover: self.cover.take(),
             source_cover: self.source_cover.take(),
@@ -98,6 +99,7 @@ impl App {
 
     pub(super) fn restore_review(&mut self, previous: SuspendedReview) {
         self.review = previous.review;
+        self.destination = previous.destination;
         self.url = previous.url;
         self.source_error = None;
         self.cover = previous.cover;
@@ -125,6 +127,8 @@ impl App {
         self.track_position = None;
         self.raster_refresh_pending = false;
         self.review = None;
+        self.destination = Default::default();
+        self.invalidate_album_scan();
         self.url.clear();
         self.source_error = None;
         self.cover = None;

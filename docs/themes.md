@@ -1,6 +1,6 @@
 # Jacket themes
 
-The header's Theme control switches between Jacket Dark, Jacket Light and
+**Settings → Appearance** switches between Jacket Dark, Jacket Light and
 Catppuccin Mocha. Appearance changes apply to the entire interface, including
 fields, menus, previews, editors and artwork controls. They preserve the current
 review, selected tracks, edits and active operation.
@@ -58,12 +58,13 @@ and file dialogs; these remain outside the application's theme palette.
 
 ## Keyboard controls
 
-Open Appearance with Ctrl/Cmd+Shift+, or choose the current theme in the header.
+Open **Settings → Appearance** or press Ctrl/Cmd+Shift+, to open the theme chooser.
 While Appearance is open, 1 selects Dark, 2 selects Light and 3 selects Mocha.
-Enter confirms the current choice; Escape returns to the workspace. Switching
+Escape returns to the workspace. Switching
 palettes does not discard an open review or stop a download.
 
 Metadata forms focus the first editable field when opened. Tab and Shift+Tab move
 between fields, and Ctrl/Cmd+S applies the form. Invalid values keep the form open
-with the error. In the workspace Ctrl/Cmd+S opens the file preview; Enter in that
-preview opens the destination dialog.
+with the error. Ctrl/Cmd+S queues the current review or saves pending download
+settings while the settings panel is open. Ctrl/Cmd+Shift+S opens the native
+dialog for a one-time destination.

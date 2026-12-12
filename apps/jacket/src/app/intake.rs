@@ -116,10 +116,10 @@ impl App {
         if !SourceLink::parse(&self.url).is_ok_and(|link| link.has_playlist_context()) {
             self.url = inspection.source_url.clone();
         }
-        self.review = Some(Review::new(
-            inspection,
-            self.appearance.default_format.into(),
-        ));
+        self.destination = Default::default();
+        let mut review = Review::new(inspection, self.defaults.format.into());
+        review.preferences.destination = Some(self.defaults.review_location());
+        self.review = Some(review);
         self.example = self.example && self.desktop.is_none();
         self.example_previous = None;
         self.result = None;

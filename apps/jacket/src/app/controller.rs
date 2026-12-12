@@ -40,6 +40,14 @@ impl App {
                 .is_some()
     }
 
+    pub fn selected_profile_active(&self) -> bool {
+        self.profile.as_ref().is_some_and(|profile| {
+            self.auth.browser.is_some()
+                && self.auth.browser == self.browser.browser()
+                && self.auth.browser_profile.as_deref() == Some(profile.id.as_str())
+        })
+    }
+
     pub fn can_preview(&self) -> bool {
         !self.busy()
             && (!self.catalog.visible || self.reviewing_catalog_album())
@@ -161,7 +169,9 @@ impl App {
                         self.downloads.items = boot.downloads;
                         self.appearance = boot.appearance;
                         self.appearance_valid = boot.appearance_valid;
-                        self.music_folder = boot.music_folder;
+                        self.defaults = boot.defaults;
+                        self.destination = Default::default();
+                        self.folders = boot.folders;
                         match self.appearance.theme.resolve(self.theme.revision + 1) {
                             Ok(theme) => self.theme = theme,
                             Err(error) => {
@@ -211,6 +221,7 @@ impl App {
             }
             Message::Tick => return self.tick(),
             Message::Downloads(action) => return self.update_downloads(action),
+            Message::Settings(action) => return self.update_settings(action),
             Message::DownloadQueued(identity, result) => {
                 return self.download_queued(identity, result)
             }
@@ -233,12 +244,14 @@ impl App {
                     Panel::Workspace | Panel::Options if self.can_preview() => {
                         self.update(Message::Preview)
                     }
-                    Panel::MusicFolder if !self.busy() => self.update(Message::ApplyMusicFolder),
+                    panel if panel.settings() && self.settings_changed() => {
+                        self.update_settings(super::SettingsAction::Save)
+                    }
                     Panel::Editor | Panel::SongEditor | Panel::CollectionEditor if !self.busy() => {
                         self.update(Message::Editor(editor::Action::Apply))
                     }
                     Panel::Crop if !self.busy() && !self.example => self.update(Message::ApplyCrop),
-                    Panel::Settings | Panel::Appearance => self.update(Message::ClosePanel),
+                    panel if panel.settings() => self.update(Message::ClosePanel),
                     _ => Task::none(),
                 }
             }
@@ -329,10 +342,8 @@ impl App {
                 }
                 self.example = true;
                 self.catalog.visible = false;
-                self.review = Some(Review::new(
-                    example::album(),
-                    self.appearance.default_format.into(),
-                ));
+                self.destination = Default::default();
+                self.review = Some(Review::new(example::album(), self.defaults.format.into()));
                 self.cover = None;
                 self.source_cover = None;
                 self.result = None;
@@ -542,20 +553,38 @@ impl App {
                     && ((!self.panel.review_tool()
                         && !matches!(
                             self.panel,
-                            Panel::Editor | Panel::Cover | Panel::Crop | Panel::MusicFolder
+                            Panel::Editor | Panel::Cover | Panel::Crop | Panel::Location
                         ))
                         || panel == self.panel) =>
             {
                 self.catalog.dismiss_song_menu();
+                if panel.settings() {
+                    if self.loading {
+                        return Task::none();
+                    }
+                    return self.open_settings(panel);
+                }
+                if panel == Panel::Location {
+                    if self.busy()
+                        || self.review.is_none()
+                        || !matches!(self.panel, Panel::Workspace | Panel::Preview)
+                    {
+                        return Task::none();
+                    }
+                    self.error = None;
+                    self.panel = panel;
+                    return iced::widget::operation::focus("pick-once");
+                }
                 self.panel = panel;
             }
             Message::ClosePanel => {
                 if self.dialog_open {
                     return Task::none();
                 }
-                if self.panel == Panel::MusicFolder {
-                    return self.close_music_folder();
+                if self.panel == Panel::Location {
+                    return self.close_location();
                 }
+                self.settings_draft = None;
                 if self.panel == Panel::Crop && self.crop_return_to_cover {
                     self.crop_return_to_cover = false;
                     self.crop_source = None;
@@ -567,8 +596,10 @@ impl App {
                 let focus = self.editor_return_focus().or_else(|| match self.panel {
                     Panel::Cover | Panel::Crop => Some("edit-cover".into()),
                     Panel::TrackOrder => Some("open-track-order".into()),
-                    Panel::Settings => Some("settings".into()),
-                    Panel::Appearance => Some("appearance".into()),
+                    panel if panel.settings() && self.destination.offer_defaults.is_some() => {
+                        Some("apply-defaults".into())
+                    }
+                    panel if panel.settings() => Some("settings".into()),
                     Panel::Options => Some("export-options".into()),
                     _ => None,
                 });
@@ -592,6 +623,9 @@ impl App {
                 if !self.busy() && (self.panel == Panel::Editor || self.panel.inline_editor()) =>
             {
                 return self.update(Message::Editor(editor::Action::Apply));
+            }
+            Message::Save if self.panel.settings() && self.settings_changed() => {
+                return self.update_settings(super::SettingsAction::Save);
             }
             Message::Save if self.panel == Panel::Options => {
                 return self.update(Message::Preview);
@@ -635,106 +669,21 @@ impl App {
                     self.error = Some(error);
                     None
                 });
-                let Some(destination) = destination else {
-                    if self.panel == Panel::Workspace {
-                        self.pending_plan = None;
-                    }
-                    return iced::widget::operation::focus(if self.uses_music_folder() {
-                        "save-as"
-                    } else {
-                        "save-output"
-                    });
+                let plan = if self.panel == Panel::Workspace {
+                    self.pending_plan.take()
+                } else {
+                    self.pending_plan.clone()
                 };
-                if let Some(plan) = self.pending_plan.clone() {
+                let Some(destination) = destination else {
+                    return iced::widget::operation::focus("save-output");
+                };
+                if let Some(plan) = plan {
                     let destination =
                         super::destination::resolve(plan.output_kind, &plan.title, destination);
                     return self.begin_export(
                         plan,
                         super::destination::ExportDestination::Picked(destination),
                     );
-                }
-            }
-            Message::OpenMusicFolder | Message::PickMusicFolder
-                if !self.busy()
-                    && matches!(
-                        self.panel,
-                        Panel::Workspace | Panel::Preview | Panel::Options | Panel::Settings
-                    ) =>
-            {
-                return self.open_music_folder(matches!(message, Message::PickMusicFolder));
-            }
-            Message::ChooseMusicRoot if !self.busy() && self.panel == Panel::MusicFolder => {
-                return self.pick_music_root();
-            }
-            Message::MusicRootPicked(result) if self.music_folder_editor.is_some() => {
-                self.dialog_open = false;
-                self.notice = None;
-                if self.close_after_job {
-                    return self.close();
-                }
-                if let Some(editor) = &mut self.music_folder_editor {
-                    match result {
-                        Ok(Some(path)) => {
-                            editor.root = Some(path);
-                            if editor.direct {
-                                return self.apply_music_folder();
-                            }
-                            return iced::widget::operation::focus("save-music-folder");
-                        }
-                        Ok(None) if editor.direct => return self.close_music_folder(),
-                        Ok(None) => {}
-                        Err(error) => {
-                            editor.error = Some(error);
-                            self.panel = Panel::MusicFolder;
-                        }
-                    }
-                }
-                return iced::widget::operation::focus("music-folder-root");
-            }
-            Message::TogglePathRule if !self.busy() && self.panel == Panel::MusicFolder => {
-                if let Some(editor) = &mut self.music_folder_editor {
-                    editor.customize = !editor.customize;
-                    if editor.customize {
-                        return iced::widget::operation::focus("music-folder-rule");
-                    }
-                }
-            }
-            Message::MusicRule(rule) if !self.busy() && self.panel == Panel::MusicFolder => {
-                if let Some(editor) = &mut self.music_folder_editor {
-                    editor.rule = rule;
-                    editor.error = None;
-                }
-            }
-            Message::ApplyMusicFolder if !self.busy() && self.panel == Panel::MusicFolder => {
-                return self.apply_music_folder();
-            }
-            Message::ClearMusicFolder
-                if !self.busy()
-                    && self.panel == Panel::MusicFolder
-                    && self.music_folder.is_some() =>
-            {
-                return self.save_music_folder(None);
-            }
-            Message::MusicFolderSaved(result) if self.music_folder_editor.is_some() => {
-                self.dialog_open = false;
-                self.notice = None;
-                match result {
-                    Ok(folder) => {
-                        self.music_folder = folder;
-                        self.invalidate_album_scan();
-                        if self.close_after_job {
-                            return self.close();
-                        }
-                        return self.close_music_folder();
-                    }
-                    Err(error) => {
-                        self.close_after_job = false;
-                        self.panel = Panel::MusicFolder;
-                        if let Some(editor) = &mut self.music_folder_editor {
-                            editor.error = Some(error);
-                        }
-                        return iced::widget::operation::focus("music-folder-root");
-                    }
                 }
             }
             Message::Cancel => {
@@ -933,7 +882,7 @@ impl App {
                         browser_profile: Some(profile.id.clone()),
                         ..AuthOptions::default()
                     };
-                    self.notice = Some("Browser session connected.".into());
+                    self.notice = None;
                 }
             }
             Message::PublicAccess if !self.busy() => {
@@ -942,7 +891,7 @@ impl App {
                 self.profile = None;
                 self.notice = Some("Public access enabled.".into());
             }
-            Message::TestAccess if !self.busy() => {
+            Message::TestAccess if self.selected_profile_active() && !self.busy() => {
                 if let Some(desktop) = &self.desktop {
                     match SourceLink::parse(&self.url) {
                         Ok(link) => {
@@ -1016,10 +965,6 @@ impl App {
                     iced::widget::operation::focus_previous()
                 };
                 return focus.chain(super::focus::reveal());
-            }
-            Message::DefaultFormat(format) if !self.close_after_job => {
-                self.appearance.default_format = format.into();
-                return self.save_appearance();
             }
             Message::AppearanceSaved(result) => {
                 self.appearance_saving = false;
@@ -1380,6 +1325,7 @@ impl App {
                 if matches!(message, Message::Escape)
                     || self.panel.review_tool()
                     || self.panel == Panel::Crop
+                    || self.panel.settings()
                     || self.downloads.is_open()
                     || self.catalog.visible =>
             {

@@ -951,7 +951,7 @@ fn validate_destination(plan: &ExportPlan, output: &Path) -> Result<(), String> 
         || output.file_name().is_none()
         || !output.parent().is_some_and(Path::is_dir)
     {
-        return Err("Choose an available destination using the save dialog.".into());
+        return Err("The destination is unavailable. Reconnect it or choose another folder for this download.".into());
     }
     if plan.output_kind == OutputKind::Zip
         && !output

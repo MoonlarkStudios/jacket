@@ -145,14 +145,6 @@ fn header(app: &App, compact: bool) -> Element<'_, Message> {
             p.colors.accent,
         )
     };
-    let theme = app.appearance.theme.label();
-    let theme = if compact {
-        "Theme".into()
-    } else if theme.chars().count() > 32 {
-        format!("{}…", theme.chars().take(31).collect::<String>())
-    } else {
-        theme
-    };
     let bar = container(
         row![
             svg(svg::Handle::from_memory(include_bytes!(
@@ -162,7 +154,6 @@ fn header(app: &App, compact: bool) -> Element<'_, Message> {
             .height(26),
             text("Jacket").font(style::semibold()).size(18),
             space::horizontal(),
-            utility("appearance", Icon::Palette, theme, Panel::Appearance),
             utility(
                 "settings",
                 Icon::Settings,
@@ -283,6 +274,16 @@ fn source(app: &App, compact: bool) -> Element<'_, Message> {
             )
             .max_height(68_u32),
         );
+        if audio_engine::access::problem(error).is_some_and(|problem| problem.code != "rateLimited")
+        {
+            body = body.push(components::action(
+                p,
+                "access-settings",
+                "Open Access settings",
+                enabled.then_some(Message::OpenPanel(Panel::Access)),
+                components::Emphasis::Secondary,
+            ));
+        }
     }
     if app.desktop.is_none() && !app.example && !app.loading {
         body = body.push(components::action(

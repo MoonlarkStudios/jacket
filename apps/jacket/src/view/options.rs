@@ -10,6 +10,14 @@ use audio_engine::{AudioFormat, OutputKind};
 use iced::widget::{button, column, container, row, rule, space, text};
 use iced::{Alignment, Element, Length};
 
+pub(super) fn format_description(format: AudioFormat) -> &'static str {
+    match format {
+        AudioFormat::Compatible => "Use M4A for AAC and ALAC, and MP3 for other codecs.",
+        AudioFormat::Preserve => "Keep the source audio codec for each new file.",
+        AudioFormat::Mp3 => "Save all new tracks as MP3 files.",
+    }
+}
+
 pub fn view(app: &App) -> Element<'_, Message> {
     let Some(review) = &app.review else {
         return space().into();
@@ -61,13 +69,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let audio_section = column![
         text("Audio format").size(15).font(style::semibold()),
         format_selector(app, format, Message::Format),
-        text(match format {
-            AudioFormat::Compatible => "Use M4A for AAC and ALAC, and MP3 for other codecs.",
-            AudioFormat::Preserve => "Keep the source audio codec for each new file.",
-            AudioFormat::Mp3 => "Save all new tracks as MP3 files.",
-        })
-        .size(12)
-        .color(p.colors.text_muted),
+        text(format_description(format))
+            .size(12)
+            .color(p.colors.text_muted),
     ]
     .spacing(8);
     let name = match kind {
@@ -76,27 +80,36 @@ pub fn view(app: &App) -> Element<'_, Message> {
         OutputKind::Folder => "Folder name",
         OutputKind::Zip => "ZIP filename",
     };
-    let filename = row![
+    let filename: Element<'_, Message> = if app.library().is_some() {
         column![
-            text(name).size(14).font(style::semibold()),
-            text(&review.preferences.title)
-                .size(13)
-                .color(p.colors.text_muted)
-                .wrapping(text::Wrapping::WordOrGlyph),
+            text("Library naming").size(14).font(style::semibold()),
+            text("Jacket uses the track tags. Choose another folder in review to name a separate copy.")
+                .size(12).color(p.colors.text_muted),
+        ].spacing(5).into()
+    } else {
+        row![
+            column![
+                text(name).size(14).font(style::semibold()),
+                text(&review.preferences.title)
+                    .size(13)
+                    .color(p.colors.text_muted)
+                    .wrapping(text::Wrapping::WordOrGlyph),
+            ]
+            .spacing(5)
+            .width(Length::Fill),
+            components::action(
+                p,
+                "edit-output-name",
+                "Edit name…",
+                (!app.busy()).then_some(Message::OpenEditor(Kind::OutputName)),
+                Emphasis::Secondary
+            ),
         ]
-        .spacing(5)
-        .width(Length::Fill),
-        components::action(
-            p,
-            "edit-output-name",
-            "Edit name…",
-            (!app.busy()).then_some(Message::OpenEditor(Kind::OutputName)),
-            Emphasis::Secondary
-        ),
-    ]
-    .spacing(10)
-    .align_y(Alignment::Center);
-    let mut actions = row![
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .into()
+    };
+    let actions = row![
         focus_button::wrap(
             "discard-review",
             button(text("Discard review").color(p.colors.danger))
@@ -108,15 +121,6 @@ pub fn view(app: &App) -> Element<'_, Message> {
         space::horizontal()
     ]
     .align_y(Alignment::Center);
-    if app.uses_music_folder() {
-        actions = actions.push(components::action(
-            p,
-            "export-music-folder",
-            "Music folder settings…",
-            (!app.busy()).then_some(Message::OpenMusicFolder),
-            Emphasis::Secondary,
-        ));
-    }
     column![
         output_section,
         audio_section,

@@ -339,7 +339,7 @@ pub fn resolve(locations: &Locations, requested: &AuthOptions) -> Result<AuthOpt
     resolved.browser_container = None;
     let Some(browser) = requested.browser else {
         if requested.browser_profile.is_some() {
-            return Err("Choose a browser for this profile in Session settings.".into());
+            return Err("Choose a browser for this profile in Settings → Access.".into());
         }
         return Ok(resolved);
     };
@@ -347,7 +347,7 @@ pub fn resolve(locations: &Locations, requested: &AuthOptions) -> Result<AuthOpt
         return Err("Choose one session source.".into());
     }
     let selected = requested.browser_profile.as_ref().and_then(|id| discover(locations, browser).profiles.into_iter().find(|profile| profile.id == *id))
-        .ok_or("The selected browser profile is no longer available. Open Session settings, refresh the list, and choose your signed-in profile. Jacket will not switch accounts automatically.")?;
+        .ok_or("The selected browser profile is no longer available. Open Settings → Access, refresh the list, and choose your signed-in profile. Jacket will not switch accounts automatically.")?;
     resolved.browser_profile_path = Some(selected.path);
     resolved.browser_container = selected.container;
     Ok(resolved)
