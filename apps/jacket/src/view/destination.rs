@@ -133,6 +133,21 @@ pub fn save_bar(app: &App, compact: bool) -> Element<'_, Message> {
     }]
     .spacing(8)
     .align_y(Alignment::Center);
+    if !preview && (!app.example || app.active_source().is_some()) {
+        actions = actions.push(components::action(
+            p,
+            "pick-current",
+            if app.current_selected() {
+                "✓ Selected"
+            } else {
+                "+ Add to selection"
+            },
+            (!app.busy()).then_some(Message::Selection(
+                crate::app::SelectionAction::ToggleCurrent,
+            )),
+            Emphasis::Quiet,
+        ));
+    }
     if compact || preview {
         actions = actions.push(space::horizontal());
     }
@@ -145,16 +160,28 @@ pub fn save_bar(app: &App, compact: bool) -> Element<'_, Message> {
             Emphasis::Secondary,
         ));
     }
+    let mut label = if review.is_song() {
+        "Queue song".to_owned()
+    } else if review.selected.len() == review.inspection.tracks.len()
+        && review.inspection.suggested_mode == audio_engine::CollectionMode::Album
+    {
+        "Queue album".to_owned()
+    } else {
+        format!("Queue {}", track_count(review.selected.len()))
+    };
+    if ask {
+        label.push('…');
+    }
     actions = actions.push(components::action(
         p,
         "save-output",
-        if ask {
-            "Queue download…"
-        } else {
-            "Queue download"
-        },
+        label,
         (app.can_export() && (!album || matches!(scan, Some(Ok(_))))).then_some(Message::Save),
-        Emphasis::Primary,
+        if !preview && app.current_selected() && app.selection.in_sidebar() {
+            Emphasis::Secondary
+        } else {
+            Emphasis::Primary
+        },
     ));
 
     let mut bar = column![].spacing(8).width(Length::Fill);

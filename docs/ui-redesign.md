@@ -44,16 +44,17 @@ export presentation. Modal actions remain outside the scrolling content.
 
 ## Collecting music
 
-**+** adds a song or album while keeping the current results and scroll position.
-The button becomes a checkmark. The selection tray appears on the first pick and
-stays visible across search and artist pages. The release card and its selection
-button are separate keyboard targets. **Paste links** also accepts one link per
-line and validates the entire paste before adding anything.
+The album page is the track editor. Songs open directly to their tags and
+cover. The action next to **Save to** always applies to the open item. **+**
+collects a result without leaving the page. **Add to selection** does the
+same from the editor. An edited one-off can join the selection with
+**Add & continue** when moving to another result.
 
-**Review selection** shows one destination per source. **Details** expands a
-source in place. The folder control applies to every entry in this selection.
-When a lookup fails, the user can retry or remove that entry and still queue the
-ready items. Closing the panel leaves an earlier song or album review untouched.
+The **Selected** count in the header toggles a sidebar in wide windows or
+opens the compact selection. Both show an editable destination for each
+item. Changing a folder leaves every other destination alone. The queue
+action names the number of ready items when some need attention. Successful
+items move to Downloads and the user can continue browsing.
 
 ## Destinations and settings
 

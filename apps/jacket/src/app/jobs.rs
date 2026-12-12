@@ -99,6 +99,7 @@ impl App {
             _ => {}
         }
         self.tick_selection();
+        tasks.push(self.scan_selection());
         self.tick_downloads();
         if self.close_after_job
             && self.job.is_none()

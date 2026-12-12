@@ -20,7 +20,7 @@ iced = { version = "=0.14.0", features = ["advanced", "tokio", "svg", "image-wit
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 rfd = "0.15.4"
 tokio = { version = "1", features = ["rt-multi-thread"] }
-serde.workspace = true
+serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
 uuid = { version = "1", features = ["v4"] }
 toml = "1.2"

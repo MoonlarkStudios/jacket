@@ -153,6 +153,7 @@ impl App {
             _example_cover_file: None,
         };
         if isolated {
+            app.selection.wide = !args.iter().any(|arg| arg == "--compact");
             app.folders.downloads = Some("/Downloads".into());
             app.folders.music = Some("/Music".into());
             if args.iter().any(|arg| arg == "--organized") {
@@ -219,15 +220,47 @@ impl App {
                         | "catalog-selection"
                         | "catalog-results-loading"
                         | "catalog-artist"
-                        | "catalog-album"
-                        | "catalog-editions"
                         | "catalog-unavailable"),
                     ) => {
                         app.catalog_snapshot(scenario);
                     }
-                    Some("catalog-album-review") => {
-                        app.catalog_snapshot("catalog-album");
-                        let _ = app.update(super::Message::Catalog(super::CatalogAction::Review));
+                    Some(
+                        scenario @ ("catalog-album"
+                        | "catalog-album-review"
+                        | "catalog-editions"
+                        | "catalog-queue"
+                        | "catalog-song"),
+                    ) => {
+                        use super::{CatalogAction, SelectionAction};
+                        use jacket_desktop::catalog::SearchKind;
+                        if scenario == "catalog-song" {
+                            app.catalog_snapshot("catalog-results");
+                            let _ = app.update_catalog(CatalogAction::OpenResult(
+                                SearchKind::Songs,
+                                "abcdefghijk".into(),
+                            ));
+                            app.source_cover = Some(crate::artwork::example_cover());
+                        } else {
+                            if scenario == "catalog-queue" {
+                                app.catalog_snapshot("catalog-results");
+                                let _ = app.update_selection(SelectionAction::Toggle(
+                                    SearchKind::Songs,
+                                    "defghijklmn".into(),
+                                ));
+                            }
+                            app.catalog_snapshot(if scenario == "catalog-editions" {
+                                scenario
+                            } else {
+                                "catalog-album"
+                            });
+                            let _ = app.update_catalog(CatalogAction::Review);
+                            if scenario == "catalog-queue" {
+                                let _ = app.update_selection(SelectionAction::ToggleCurrent);
+                                for index in [3, 4] {
+                                    let _ = app.update(Message::Toggle(index, false));
+                                }
+                            }
+                        }
                     }
                     Some(scenario @ ("catalog-downloads" | "catalog-downloads-page")) => {
                         app.catalog_snapshot("catalog-results");

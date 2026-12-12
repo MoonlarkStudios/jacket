@@ -91,7 +91,8 @@ pub struct Boot {
 #[derive(Clone)]
 pub enum Message {
     Tick,
-    NativeReady,
+    NativeReady(f32),
+    WindowWidth(f32),
     DisplayScale(f32),
     OwnedCoverRaster(String, f32, Result<crate::artwork::Raster, String>),
     Quit,

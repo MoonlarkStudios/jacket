@@ -1862,7 +1862,7 @@ fn restoring_a_suspended_remote_cover_refreshes_for_the_current_display_density(
 }
 
 #[test]
-fn a_catalog_album_replaces_a_review_only_after_confirmation() {
+fn switching_to_an_album_preserves_existing_edits_after_confirmation() {
     use super::CatalogAction;
     use audio_engine::{AuthOptions, CollectionMode};
 
@@ -1886,6 +1886,7 @@ fn a_catalog_album_replaces_a_review_only_after_confirmation() {
     assert!(app.reviewing_catalog_album());
     let review = app.review.as_ref().unwrap();
     assert_ne!(review.identity(), identity);
+    assert_eq!(app.selection.items[0].id, identity.session_id);
     let restored = Review::from_draft(review.draft()).expect("a catalog review can be reopened");
     let plan = restored.plan(AuthOptions::default()).unwrap();
     assert_eq!(plan.mode, CollectionMode::Album);
@@ -1899,7 +1900,7 @@ fn a_catalog_album_replaces_a_review_only_after_confirmation() {
 }
 
 #[test]
-fn queue_acceptance_leaves_the_album_and_its_browsing_history_in_place() {
+fn queue_acceptance_returns_to_the_album_search_results() {
     use super::CatalogAction;
     use audio_engine::AuthOptions;
     use jacket_desktop::DownloadDestination;
@@ -1907,7 +1908,6 @@ fn queue_acceptance_leaves_the_album_and_its_browsing_history_in_place() {
     let (root, desktop) = desktop();
     let mut app = app(desktop.clone());
     app.catalog_snapshot("catalog-album");
-    let release = app.catalog.album().unwrap().id.clone();
     let _ = app.update(Message::Catalog(CatalogAction::Review));
     app.save_pending = 0;
     let review = app.review.as_ref().unwrap();
@@ -1922,12 +1922,10 @@ fn queue_acceptance_leaves_the_album_and_its_browsing_history_in_place() {
     app.track_scroll = 52.0;
     let _ = app.update(Message::DownloadQueued(identity, Ok(Box::new(item))));
     assert!(app.review.is_none());
-    assert_eq!(app.catalog.album().unwrap().id, release);
-    assert_eq!(app.track_scroll, 52.0);
+    assert!(app.catalog.album().is_none());
     assert_eq!(app.downloads.outstanding(), 1);
     assert!(app.downloads.notice().is_some());
 
-    let _ = app.update(Message::Catalog(CatalogAction::Back));
     assert!(app.catalog.search_home());
     assert_eq!(app.catalog.query, "The Paper Trails");
 }

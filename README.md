@@ -48,32 +48,33 @@ Search YouTube Music for artists, albums, or songs as you type. Press Ctrl+K
 (Command+K on macOS) to return to search, or Down to focus the first result.
 Open an artist to browse their releases and top songs.
 
-Choose an album to see its artwork, edition, and tracks. Select **Review & queue**
-to choose tracks and edit tags on the same release page. You can also open a song directly
-from search or paste a YouTube link. **View album** on a song opens its linked edition.
-Select a credited artist on an album to browse their catalog. Back returns to the
-previous page and restores your filter, scroll position, and focused result.
-Use **Other editions** on an album to compare release names, years, and track
-counts where YouTube Music supplies them.
+Open an album to choose tracks and edit tags on the release page. **Other
+editions** compares releases, and selecting an artist opens their catalog.
+For one download, check **Save to** and choose **Queue album**, **Queue song**
+or **Queue 3 tracks**. The track count follows your selection. Back returns
+to the previous page with the same filter, scroll position and focused result.
 
 ### Collect as you browse
 
-Select **+** beside a song or album to keep it in the tray while you browse.
-Select the checkmark to remove it. Opening a result still takes you to that
-song or album. You can also paste several YouTube links into the search field
-or choose **Paste links**. Separate links with spaces or newlines. Repeated
-links stay separate, and a song link with playlist context selects the song.
+Choose **+** beside a result or **Add to selection** on its detail page. On
+wide windows the selection opens beside the music. In a compact window, choose
+**Selected** in the header. **Paste links** accepts several YouTube links
+separated by spaces or newlines. Repeated links stay separate, and a song link
+with playlist context selects the song.
 
-Choose **Review** in the tray to check tracks and destinations. **Choose folder
-for all…** sends this batch to one folder, bypassing library matching. Otherwise
-Jacket uses the current download defaults. **Keep browsing** retains your picks
-and clears the temporary folder. Queue the ready items together with the button
-or Ctrl/Cmd+S. Each source gets its own entry in Downloads. Failed lookups stay
-in the tray for retry. To edit tags or select tracks individually, open the
-song or album directly.
+Open a selected result or choose **Edit** in the selection to change its tracks,
+tags, format or cover. Choose the folder on a row to change just that item's
+destination. Other albums keep their library matching. If you switch away from
+an edited one-off, **Add & continue** keeps those edits in your selection.
 
-Jacket saves up to 100 picks locally across restarts. It looks up missing
-details when you open the selection. No downloads start until you queue them.
+- Queue from the detail page to send only that item to Downloads.
+- Choose **Queue all** to send the whole selection. When some items still
+  need a folder, lookup or retry, you can queue the ready items first.
+- Each accepted item leaves the selection. Unresolved items wait for you
+  to queue them, even after their lookup finishes.
+
+Jacket saves up to 100 selections locally across restarts. Collecting or
+editing music never starts a download.
 
 ## Prepare your audio
 
@@ -83,7 +84,7 @@ details when you open the selection. No downloads start until you queue them.
    follows each playlist occurrence, so repeated songs remain distinct.
 3. Choose the format, output type and artwork behavior. Preview the effective tags
    and filenames before saving.
-4. Check **Save to** and select **Queue download**. Jacket uses your system
+4. Check **Save to** and queue the selected audio. Jacket uses your system
    Downloads folder when available. To save this item somewhere else, open the
    destination, choose a folder, then check the updated path before queueing.
    You can keep browsing while Jacket downloads one item at a time.
@@ -118,11 +119,12 @@ The album preview shows matching recordings to keep, tracks to add and filenames
 that need a numbered copy. Jacket preserves existing audio and sidecar files.
 ZIPs and playlist folders still use the default location. Choosing another
 folder in review creates a separate copy of all selected tracks. Reopen **Save to**
-to return to your library or default location. Closing Jacket before queueing
-clears the temporary folder.
+to return to your library or default location. Jacket remembers a folder chosen for a selected item across restarts. A
+one-off folder outside the selection lasts for the current session.
 
-Use Ctrl/Cmd+L to focus the source, Ctrl/Cmd+S to queue a review and Ctrl/Cmd+,
-to open settings. Ctrl/Cmd+Shift+S opens the native dialog and queues the item
+Use Ctrl/Cmd+L to focus the source or search, Ctrl/Cmd+S to queue the open
+item and Ctrl/Cmd+, to open settings. Ctrl/Cmd+S in the compact selection
+queues its ready items. Ctrl/Cmd+Shift+S opens the native dialog and queues the item
 when you accept. Escape closes an editor or returns from either Downloads view.
 Cancel downloads from the queue.
 

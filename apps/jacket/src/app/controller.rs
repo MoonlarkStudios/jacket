@@ -83,7 +83,6 @@ impl App {
     }
     pub fn busy(&self) -> bool {
         self.job.is_some()
-            || (self.panel != Panel::Selection && self.selection.looking_up())
             || self.catalog_job.is_some()
             || self.dialog_open
             || self.loading
@@ -99,8 +98,11 @@ impl App {
             iced::time::every(Duration::from_millis(100)).map(|_| Message::Tick),
             window::close_requests().map(Message::CloseRequested),
             iced::event::listen_with(|event, status, _window| {
-                if matches!(event, iced::Event::Window(window::Event::Opened { .. })) {
-                    return Some(Message::NativeReady);
+                if let iced::Event::Window(window::Event::Opened { size, .. }) = event {
+                    return Some(Message::NativeReady(size.width));
+                }
+                if let iced::Event::Window(window::Event::Resized(size)) = event {
+                    return Some(Message::WindowWidth(size.width));
                 }
                 if let iced::Event::Window(window::Event::Rescaled(scale)) = &event {
                     return Some(Message::DisplayScale(*scale));
@@ -261,7 +263,14 @@ impl App {
                     _ => Task::none(),
                 }
             }
-            Message::NativeReady => {
+            Message::WindowWidth(width) => {
+                self.selection.wide = width >= 1000.0;
+                if !self.selection.wide && self.selection.sidebar {
+                    self.selection.leave();
+                }
+            }
+            Message::NativeReady(width) => {
+                self.selection.wide = width >= 1000.0;
                 crate::platform::window_ready();
                 return Task::batch([
                     self.load_owned_artwork(),
@@ -333,7 +342,7 @@ impl App {
                     return self.update(Message::FocusSource);
                 }
                 self.source_error = None;
-                if (!self.example && self.review.is_some())
+                if (!self.example && self.needs_standalone_save())
                     || self
                         .example_previous
                         .as_ref()
@@ -756,6 +765,15 @@ impl App {
                     }
                     return Task::none();
                 }
+                if self.current_selected() {
+                    if let Some(identity) = self.review.as_ref().map(Review::identity) {
+                        self.consume_pick(&identity);
+                    }
+                    return Task::batch([self.finish_editor(), self.save_picks()]);
+                }
+                if !self.needs_standalone_save() {
+                    return self.finish_editor();
+                }
                 if let (Some(desktop), Some(review)) = (self.desktop.clone(), &self.review) {
                     let identity = review.identity();
                     self.dialog_open = true;
@@ -769,7 +787,7 @@ impl App {
             Message::ReviewDiscarded(result) => {
                 self.dialog_open = false;
                 match result {
-                    Ok(true) => self.clear_review(),
+                    Ok(true) => return self.finish_editor(),
                     Ok(false) => {
                         self.error = Some(
                             "The saved review changed. Reopen Jacket before discarding it.".into(),
@@ -823,7 +841,7 @@ impl App {
                 Err(error) => self.error = Some(error),
             },
             Message::CloseRequested(id) => {
-                if self.panel == Panel::Selection {
+                if self.panel == Panel::Selection || self.selection.in_sidebar() {
                     self.selection.leave();
                 }
                 self.close_window = Some(id);
@@ -1341,6 +1359,15 @@ impl App {
             Message::Opened(Err(error)) => self.error = Some(error),
             Message::FocusSource if !self.busy() && self.panel == Panel::Workspace => {
                 self.catalog.dismiss_song_menu();
+                if self.review.is_some()
+                    && self.source_error.is_none()
+                    && self
+                        .review
+                        .as_ref()
+                        .is_some_and(|review| review.inspection.source_url == self.url)
+                {
+                    return self.update_catalog(super::CatalogAction::FocusSearch);
+                }
                 self.park_catalog_album();
                 self.catalog.visible = false;
                 return iced::widget::operation::focus("source-url");
@@ -1362,12 +1389,16 @@ impl App {
                     return Task::none();
                 } else if self.downloads.is_open() {
                     return self.update_downloads(super::DownloadAction::Close);
+                } else if self.selection.in_sidebar() {
+                    return self.close_selection();
                 } else if self.catalog.pending.is_some() {
                     return self.update_catalog(super::CatalogAction::Cancel);
                 } else if self.job.is_some() {
                     return self.update(Message::Cancel);
                 } else if self.catalog.visible {
                     return self.update_catalog(super::CatalogAction::Back);
+                } else if self.review.is_some() && self.intake.is_none() {
+                    return self.update_catalog(super::CatalogAction::Browse);
                 }
             }
             Message::Screenshot(screenshot) => {

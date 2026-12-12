@@ -3,7 +3,7 @@ use super::destination_dialog::{self, Selection};
 use super::{persistence, App, DefaultLocation, Message, Panel};
 use audio_engine::{CollectionMode, ExportPlan, Metadata, OrganizedOutput, OutputKind};
 use iced::Task;
-use jacket_core::MusicFolder;
+use jacket_core::{MusicFolder, Review};
 pub use jacket_desktop::DownloadDestination as ExportDestination;
 use std::path::{Path, PathBuf};
 
@@ -13,6 +13,35 @@ impl App {
             .as_ref()
             .is_some_and(|review| review.preferences.output_kind == OutputKind::File)
             || self.is_album_folder()
+    }
+
+    /// Resolve the same per-review destination for direct and selection submissions.
+    pub(super) fn resolve_destination(
+        &self,
+        review: &Review,
+        plan: &ExportPlan,
+        once: Option<&Path>,
+    ) -> Result<Option<ExportDestination>, String> {
+        let saved = review.preferences.destination.as_ref();
+        let organized = plan.output_kind == OutputKind::File
+            || (plan.output_kind == OutputKind::Folder
+                && plan.mode == CollectionMode::Album
+                && review.inspection.suggested_mode == CollectionMode::Album);
+        if once.is_none() && organized {
+            let library = match saved {
+                Some(settings) => settings.library.as_ref(),
+                None => self.defaults.active_library(),
+            };
+            if let Some(library) = library {
+                return organized_output(library, plan)
+                    .map(ExportDestination::Organized)
+                    .map(Some);
+            }
+        }
+        let folder = once.or_else(|| self.folder_for(Some(review)));
+        Ok(folder.map(|folder| {
+            ExportDestination::Picked(folder.join(output_name(plan.output_kind, &plan.title)))
+        }))
     }
 
     pub fn review_library(&self) -> Option<&MusicFolder> {
@@ -39,10 +68,11 @@ impl App {
     }
 
     pub fn default_folder(&self) -> Option<&Path> {
-        let saved = self
-            .review
-            .as_ref()
-            .and_then(|review| review.preferences.destination.as_ref());
+        self.folder_for(self.review.as_ref())
+    }
+
+    fn folder_for<'a>(&'a self, review: Option<&'a Review>) -> Option<&'a Path> {
+        let saved = review.and_then(|review| review.preferences.destination.as_ref());
         match saved.map_or(&self.defaults.location, |saved| &saved.location) {
             DefaultLocation::Ask => None,
             DefaultLocation::Downloads => self.folders.downloads.as_deref(),
@@ -139,10 +169,7 @@ impl App {
         };
         let request = self.album_scan;
         persistence::background(
-            move || {
-                audio_engine::preview_album_output(&plan, &output)
-                    .map_err(|error| error.to_string())
-            },
+            move || scan_album(&plan, &output),
             move |result| Message::AlbumScanned(request, result),
         )
     }
@@ -197,24 +224,17 @@ impl App {
         };
         self.error = None;
         self.destination.queue_error = None;
-        let library = self.library();
-        if let Some(folder) = library.filter(|_| !save_as) {
-            return match organized_output(folder, &plan) {
-                Ok(output) => self.begin_export(plan, ExportDestination::Organized(output)),
+        if !save_as {
+            match self.resolve_destination(review, &plan, self.destination.once.as_deref()) {
+                Ok(Some(destination)) => return self.begin_export(plan, destination),
+                Ok(None) => (),
                 Err(error) => {
                     self.error = Some(error);
-                    Task::none()
+                    return Task::none();
                 }
-            };
-        }
-
-        if !save_as {
-            if let Some(folder) = self.ordinary_folder() {
-                let path = folder.join(output_name(plan.output_kind, &plan.title));
-                return self.begin_export(plan, ExportDestination::Picked(path));
             }
         }
-
+        let library = self.library();
         let kind = plan.output_kind;
         let title = output_name(kind, &plan.title);
         let start_in = library
@@ -270,10 +290,14 @@ impl App {
     }
 }
 
-pub(super) fn organized_output(
-    folder: &MusicFolder,
+pub(super) fn scan_album(
     plan: &ExportPlan,
-) -> Result<OrganizedOutput, String> {
+    output: &OrganizedOutput,
+) -> Result<audio_engine::AlbumPreview, String> {
+    audio_engine::preview_album_output(plan, output).map_err(|error| error.to_string())
+}
+
+fn organized_output(folder: &MusicFolder, plan: &ExportPlan) -> Result<OrganizedOutput, String> {
     if plan.output_kind == OutputKind::Folder {
         folder.album(plan)
     } else {

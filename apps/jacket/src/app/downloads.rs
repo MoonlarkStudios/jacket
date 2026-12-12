@@ -1,4 +1,4 @@
-use super::{persistence, App, CatalogAction, Message, Panel};
+use super::{persistence, App, Message, Panel};
 use audio_engine::ProgressEvent;
 use iced::advanced::widget::{operate, operation as widget_operation, Id, Operation};
 use iced::{widget::operation, Task};
@@ -115,6 +115,10 @@ impl Downloads {
 
     pub fn outstanding(&self) -> usize {
         self.items.iter().filter(|item| item.waiting()).count() + usize::from(self.job.is_some())
+    }
+
+    pub(super) fn queued_notice(&mut self, label: String) {
+        self.notice = Some((label, Instant::now() + Duration::from_secs(8)));
     }
 
     pub fn notice(&self) -> Option<&str> {
@@ -255,26 +259,25 @@ impl App {
                     "Queued {} · {}",
                     item.recipe.plan.title, item.recipe.output_path
                 );
-                self.downloads.notice = Some((label, Instant::now() + Duration::from_secs(8)));
+                self.downloads.queued_notice(label);
                 self.downloads.insert(*item);
+                let save = if self.consume_pick(&identity) {
+                    self.save_picks()
+                } else {
+                    Task::none()
+                };
+                let mut navigation = Task::none();
                 if self
                     .review
                     .as_ref()
                     .is_some_and(|review| review.identity() == identity)
                 {
-                    let keep_album = self.catalog.reviewed_album_on_page(&identity);
-                    let scroll = self.track_scroll;
-                    self.clear_review();
-                    self.panel = Panel::Workspace;
-                    if self.close_after_job {
-                        return self.close();
-                    }
-                    if keep_album {
-                        self.track_scroll = scroll;
-                        return operation::focus("review-album");
-                    }
-                    return self.update_catalog(CatalogAction::Browse);
+                    navigation = self.finish_editor();
                 }
+                if self.close_after_job {
+                    navigation = self.close();
+                }
+                return Task::batch([save, navigation]);
             }
             Err(error) => {
                 self.destination.queue_error =

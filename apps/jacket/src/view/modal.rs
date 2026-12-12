@@ -102,7 +102,7 @@ fn panel_content(app: &App, compact: bool) -> (&'static str, Element<'_, Message
         Panel::Appearance | Panel::Settings | Panel::Access | Panel::Advanced => {
             ("Settings", preferences::settings(app))
         }
-        Panel::Selection => ("Review selection", super::selection::review(app)),
+        Panel::Selection => ("Selection", super::selection::review(app)),
         Panel::Location => ("For this download", destination::location(app)),
         Panel::Options => ("Export options", options::view(app)),
         Panel::Preview => ("Preview export", preview::view(app, compact)),

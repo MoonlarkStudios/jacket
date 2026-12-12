@@ -42,8 +42,31 @@ fn workspace_body(app: &App, compact: bool, width: f32) -> Element<'_, Message> 
     let p = app.presentation();
     let show_catalog =
         app.catalog.visible && (app.panel == Panel::Workspace || app.reviewing_catalog_album());
+    let sidebar = app.selection.in_sidebar() && app.panel == Panel::Workspace;
+    let compact = compact || (sidebar && width < 1246.0);
     let mut body = column![].height(Length::Fill);
-    if !show_catalog && !app.panel.review_tool() {
+    if !show_catalog
+        && !app.panel.review_tool()
+        && app.review.is_some()
+        && app.intake.is_none()
+        && app.source_error.is_none()
+        && !app.catalog.link_input()
+        && app
+            .review
+            .as_ref()
+            .is_some_and(|r| r.inspection.source_url == app.url)
+    {
+        body = body.push(
+            container(components::action(
+                p,
+                "browse-music",
+                "Back to music",
+                (!app.busy()).then_some(Message::Catalog(crate::app::CatalogAction::Browse)),
+                components::Emphasis::Quiet,
+            ))
+            .padding([6, 12]),
+        );
+    } else if !show_catalog && !app.panel.review_tool() {
         body = body
             .push(source(app, compact))
             .push(rule::horizontal(1).style(p.line()));
@@ -97,6 +120,20 @@ fn workspace_body(app: &App, compact: bool, width: f32) -> Element<'_, Message> 
         column![workspace::view(app, compact), status(app)]
             .height(Length::Fill)
             .into()
+    };
+    let workspace = if sidebar {
+        Element::from(
+            row![
+                container(workspace)
+                    .width(Length::Fill)
+                    .height(Length::Fill),
+                rule::vertical(1).style(p.line()),
+                super::selection::sidebar(app)
+            ]
+            .height(Length::Fill),
+        )
+    } else {
+        workspace
     };
     let mut content = stack![workspace];
     if app.downloads.surface == DownloadSurface::Dropdown && app.panel == Panel::Workspace {
@@ -154,6 +191,7 @@ fn header(app: &App, compact: bool) -> Element<'_, Message> {
             .height(26),
             text("Jacket").font(style::semibold()).size(18),
             space::horizontal(),
+            super::selection::trigger(app),
             utility(
                 "settings",
                 Icon::Settings,
@@ -341,6 +379,14 @@ fn status(app: &App) -> Element<'_, Message> {
         "Saving review…".into()
     } else if app.example {
         "Example · downloads disabled".into()
+    } else if app.current_selected() {
+        if app.selection.save_error.is_some() {
+            "Selection not saved".into()
+        } else {
+            "In selection".into()
+        }
+    } else if app.active_source().is_some() {
+        "Music details".into()
     } else if app.review.is_some() {
         "Review saved".into()
     } else if app.auth.browser.is_some() {

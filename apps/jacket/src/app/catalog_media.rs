@@ -83,25 +83,18 @@ impl CatalogMedia {
 impl App {
     pub(super) fn tick_catalog_media(&mut self) -> Task<Message> {
         let catalog = &mut self.catalog;
-        if !matches!(self.panel, Panel::Workspace | Panel::Selection)
-            || !catalog.visible
-            || (self.panel == Panel::Workspace
-                && catalog.search_home()
-                && catalog.query.trim() != catalog.searched)
-        {
+        let selected = self.panel == Panel::Selection || self.selection.in_sidebar();
+        let browsing = self.panel == Panel::Workspace
+            && catalog.visible
+            && (!catalog.search_home() || catalog.query.trim() == catalog.searched);
+        if !browsing && !selected {
             return Task::none();
         }
         let Some(desktop) = self.desktop.clone() else {
             return Task::none();
         };
-        let urls: Vec<_> = if self.panel == Panel::Selection {
-            self.selection
-                .items
-                .iter()
-                .filter_map(|pick| self.selection.artwork(pick))
-                .take(CACHE_SIZE)
-                .map(|url| (url.to_owned(), ThumbnailShape::Square))
-                .collect()
+        let mut urls: Vec<_> = if !browsing {
+            Vec::new()
         } else if let Some(album) = catalog.album() {
             album
                 .inspection
@@ -150,6 +143,16 @@ impl App {
                 .map(|(url, shape)| (url.to_owned(), shape))
                 .collect()
         };
+        if selected {
+            urls.extend(
+                self.selection
+                    .items
+                    .iter()
+                    .filter_map(|pick| self.selection.artwork(pick))
+                    .take(CACHE_SIZE.saturating_sub(urls.len()))
+                    .map(|url| (url.to_owned(), ThumbnailShape::Square)),
+            );
+        }
         let available = CONCURRENT_REQUESTS.saturating_sub(catalog.media.loading.len());
         let mut tasks = Vec::with_capacity(available);
         for request in urls {

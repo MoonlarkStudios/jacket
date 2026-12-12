@@ -86,6 +86,9 @@ pub(super) fn load() -> Result<Boot, String> {
         );
         Vec::new()
     });
+    // A crash between writing the selection and retiring the one-off must
+    // not reopen a stale editor for an occurrence already in the selection.
+    let draft = draft.filter(|saved| !picks.iter().any(|pick| pick.id == saved.session_id));
     Ok(Boot {
         picks,
         recovery: desktop.pending_export(),

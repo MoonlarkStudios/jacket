@@ -74,6 +74,12 @@ impl Drop for InstanceLease {
     }
 }
 
+pub enum SelectionLookup {
+    Album(String),
+    Song(youtube_music::Song),
+    Link(String),
+}
+
 struct Services {
     _instance: InstanceLease,
     data: PathBuf,
@@ -84,6 +90,7 @@ struct Services {
     session: Control,
     admission: Admission,
     catalog_admission: Admission,
+    selection_admission: Admission,
     download_admission: Admission,
     download_claim: Mutex<Option<String>>,
     youtube_music: Option<YouTubeMusicRuntime>,
@@ -216,6 +223,7 @@ impl Desktop {
             session: Control::default(),
             admission: Arc::new(Mutex::new(None)),
             catalog_admission: Arc::new(Mutex::new(None)),
+            selection_admission: Arc::new(Mutex::new(None)),
             download_admission: Arc::new(Mutex::new(None)),
             download_claim: Mutex::new(None),
             youtube_music,
@@ -407,7 +415,44 @@ impl Desktop {
     }
 
     pub fn inspect(&self, url: String, auth: AuthOptions) -> Result<Job, String> {
-        self.inspection_job(auth, move |tools, auth, cancel, events| {
+        self.inspect_on(&self.0.admission, url, auth)
+    }
+
+    /// Keep the single background selection lookup from blocking navigation.
+    /// Pasted links still use the same session serialization and cleanup.
+    pub fn lookup_selection(
+        &self,
+        source: SelectionLookup,
+        auth: AuthOptions,
+    ) -> Result<Job, String> {
+        let admission = &self.0.selection_admission;
+        if let SelectionLookup::Link(url) = source {
+            return self.inspect_on(admission, url, auth);
+        }
+        let runtime = self
+            .0
+            .youtube_music
+            .clone()
+            .ok_or("YouTube Music is unavailable in this build of Jacket.")?;
+        Job::spawn(operation_id(), admission, move |cancel, _| {
+            let inspection = match source {
+                SelectionLookup::Album(id) => {
+                    youtube_music::album(&runtime, &id, cancel)?.inspection
+                }
+                SelectionLookup::Song(song) => youtube_music::song(&runtime, song, cancel)?,
+                SelectionLookup::Link(_) => unreachable!("links use the inspection service"),
+            };
+            Ok(Event::Inspected(inspection))
+        })
+    }
+
+    fn inspect_on(
+        &self,
+        admission: &Admission,
+        url: String,
+        auth: AuthOptions,
+    ) -> Result<Job, String> {
+        self.inspection_job(admission, auth, move |tools, auth, cancel, events| {
             audio_engine::inspect_streaming(tools, &url, auth, cancel, |update| {
                 if events.send(Event::Track(Box::new(update))).is_err() {
                     cancel.cancel();
@@ -420,6 +465,7 @@ impl Desktop {
 
     fn inspection_job(
         &self,
+        admission: &Admission,
         auth: AuthOptions,
         inspect: impl FnOnce(
                 &Toolchain,
@@ -431,7 +477,7 @@ impl Desktop {
             + 'static,
     ) -> Result<Job, String> {
         let desktop = self.clone();
-        Job::spawn(operation_id(), &self.0.admission, move |cancel, events| {
+        Job::spawn(operation_id(), admission, move |cancel, events| {
             let _guard = auth
                 .managed_session
                 .is_some()

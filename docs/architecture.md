@@ -80,18 +80,31 @@ translated into the engine's stem/folder/archive contract before export admissio
 
 ## Collected sources
 
-The app stores ordered picks in `selection.json` alongside the local preferences.
-Each pick has a UUID and a catalog reference or validated source link. Selection
-writes use temporary file replacement and coalesce while a write is in progress.
-The review panel prepares each source independently, using the current settings
-and access choice. Closing the panel cancels the active lookup and discards
-temporary plans and folder overrides. The editable review has separate storage.
+A catalog result starts as a source reference. Adding it assigns a session UUID,
+or reuses the open editor’s identity. The reverse order works too. Opening a
+selected result creates or restores the same core `Review`. Repeated pasted
+links each receive an independent session. Browsing an untouched catalog item
+does not create a saved one-off.
 
-Queue admission runs on a background worker. Each accepted recipe records its
-selection ID before its pick is removed. An item that fails admission stays in
-the selection. Startup reconciles the list against those IDs, so interruption
-between admission and saving the shortened list cannot queue an item twice.
-Repeated links have separate IDs. Selection jobs never retire an editable draft.
+The app stores ordered occurrences in `selection.json`. Each can carry a
+versioned `ReviewDraft` and an optional folder override. The focused editor
+owns edits. Selection snapshots share immutable drafts across coalesced
+background writes. Moving an edited one-off into the selection saves that
+snapshot before retiring the original. Source-only rows from older builds are
+still readable. Plans, access settings and filesystem checks stay transient.
+
+The sidebar and compact selection use the same controller. One background
+lookup can run alongside catalog navigation. A library scan must finish for
+its album to be ready. Removing or changing the item invalidates a pending
+result. The editor and selection use the same destination resolver and
+album preview. A per-item folder choice bypasses matching only for that item.
+
+A submission takes the ready occurrences in order and uses the current access
+settings. Both single and batch submissions take the same admission lock and
+reuse an existing recipe for the same session and revision. Only successfully
+saved jobs consume their drafts. Startup reconciles selections against saved
+recipe identities, including legacy selection IDs, to cover interruption
+between job admission and saving the remaining items.
 
 ## Review and recovery
 
@@ -104,7 +117,7 @@ prevent old saves from reviving discarded or completed work.
 New reviews capture the default location and active library rule alongside the
 audio format. Older reviews can omit the destination. Jacket saves their current
 destination before writing new defaults so a restart cannot silently apply a
-change. One-time folder overrides live in memory until queueing. Before accepting
+change. Standalone folder overrides live in memory until queueing. Before accepting
 a job, the desktop service checks write access to the existing parent directory
 without creating library folders. A fully matched album needs no new files.
 

@@ -1,26 +1,27 @@
-//! Collect source references while browsing. Review plans are transient and never
-//! replace the user's separate, editable review.
-use super::destination::{organized_output, output_name};
+//! Ordered download occurrences. The editor and the selection share a review
+//! session. Plans, authentication and filesystem checks are always transient.
 use super::destination_dialog::{self, Selection as DialogSelection};
-use super::{persistence, App, DefaultLocation, DownloadAction, Message, Panel};
-use audio_engine::{CollectionMode, ExportPlan, Inspection, OutputKind};
+use super::{persistence, App, Message, Panel};
+use audio_engine::ExportPlan;
 use iced::{widget::operation, Task};
-use jacket_core::{Review, SourceIntent, SourceLink};
+use jacket_core::{CompletionIdentity, ReviewDraft, SourceIntent, SourceLink};
 use jacket_desktop::catalog::SearchKind;
 use jacket_desktop::youtube_music::{SearchItem, Song};
-use jacket_desktop::{
-    CatalogEvent, Desktop, Download, DownloadDestination, Event, Job, SelectedDownload,
-    SelectionResult,
-};
+use jacket_desktop::{DownloadDestination, Job, SelectedDownload, SelectionResult};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
+
+mod drafts;
+mod preparation;
+mod storage;
+
+pub(super) use storage::{restore, save};
 
 #[cfg(test)]
 mod tests;
 
-const FILE: &str = "selection.json";
-const MAX_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_PICKS: usize = 100;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -65,6 +66,10 @@ impl Source {
 pub struct Pick {
     pub id: String,
     pub source: Source,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    draft: Option<Arc<ReviewDraft>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    once: Option<PathBuf>,
 }
 
 impl Pick {
@@ -72,46 +77,10 @@ impl Pick {
         Self {
             id: uuid::Uuid::new_v4().to_string(),
             source,
+            draft: None,
+            once: None,
         }
     }
-}
-
-// The queue owns admitted picks even if Jacket stopped before the tray was saved.
-pub(super) fn restore(desktop: &Desktop, downloads: &[Download]) -> Result<Vec<Pick>, String> {
-    let mut picks: Vec<Pick> =
-        persistence::read_preferences(desktop, FILE, MAX_BYTES, "saved selections")?
-            .unwrap_or_default();
-    let mut ids = HashSet::new();
-    if picks.len() > MAX_PICKS
-        || picks.iter().any(|pick| {
-            uuid::Uuid::parse_str(&pick.id).is_err()
-                || !ids.insert(&pick.id)
-                || matches!(&pick.source, Source::Link(url) if SourceLink::parse(url).is_err())
-        })
-    {
-        return Err("Couldn’t restore your selection.".into());
-    }
-    let queued: HashSet<_> = downloads
-        .iter()
-        .filter_map(|item| item.recipe.selection_id.as_deref())
-        .collect();
-    let before = picks.len();
-    picks.retain(|pick| !queued.contains(pick.id.as_str()));
-    if picks.len() != before {
-        save(desktop, &picks)?;
-    }
-    Ok(picks)
-}
-
-fn save(desktop: &Desktop, picks: &[Pick]) -> Result<(), String> {
-    if serde_json::to_vec(picks)
-        .map_err(|error| error.to_string())?
-        .len() as u64
-        > MAX_BYTES
-    {
-        return Err("Your selection is too large to save. Remove some items and try again.".into());
-    }
-    persistence::write_preferences(desktop, FILE, &picks)
 }
 
 fn links(input: &str, available: usize) -> Result<Vec<Pick>, String> {
@@ -146,10 +115,12 @@ pub enum SelectionAction {
     Open,
     Remove(String),
     Retry(String),
-    Expand(String),
-    Choose,
-    Chosen(Result<Option<PathBuf>, String>),
-    Reset,
+    Edit(String),
+    ToggleCurrent,
+    KeepAndEdit,
+    Choose(String),
+    Chosen(String, Result<Option<PathBuf>, String>),
+    Scanned(u64, Result<usize, String>),
     Queue,
     Queued(Result<Vec<SelectionResult>, String>),
     Saved(Result<(), String>),
@@ -157,24 +128,44 @@ pub enum SelectionAction {
 }
 
 pub struct Prepared {
+    pub identity: CompletionIdentity,
     pub plan: ExportPlan,
+    pub checking: bool,
+    pub kept: Option<usize>,
     pub destination: Result<Option<DownloadDestination>, String>,
+}
+
+impl Prepared {
+    fn ready_destination(&self) -> Option<&DownloadDestination> {
+        if self.checking {
+            return None;
+        }
+        self.destination.as_ref().ok()?.as_ref()
+    }
 }
 
 #[derive(Default)]
 pub struct Selection {
     pub items: Vec<Pick>,
     pub prepared: HashMap<String, Result<Prepared, String>>,
-    pub folder: Option<PathBuf>,
-    pub expanded: Option<String>,
+    active: Option<(String, Source)>,
+    scan: Option<(u64, String)>,
+    generation: u64,
+    pub pending_edit: Option<String>,
+    pub sidebar: bool,
+    pub wide: bool,
     pub error: Option<String>,
     pub save_error: Option<String>,
     pub saving: bool,
     dirty: bool,
-    job: Option<(String, Job)>,
+    job: Option<(Option<String>, Job)>,
 }
 
 impl Selection {
+    pub fn in_sidebar(&self) -> bool {
+        self.sidebar && self.wide && !self.items.is_empty()
+    }
+
     pub fn contains(&self, kind: SearchKind, id: &str) -> bool {
         self.items.iter().any(|pick| pick.source.matches(kind, id))
     }
@@ -197,52 +188,73 @@ impl Selection {
             .filter(|result| {
                 result
                     .as_ref()
-                    .is_ok_and(|entry| matches!(entry.destination, Ok(Some(_))))
+                    .is_ok_and(|entry| entry.ready_destination().is_some())
             })
             .count()
     }
 
-    pub fn missing_folder(&self) -> bool {
-        self.prepared.values().any(|result| {
-            result
-                .as_ref()
-                .is_ok_and(|entry| matches!(entry.destination, Ok(None)))
-        })
-    }
-
     pub fn pending(&self) -> usize {
         self.items.len().saturating_sub(self.prepared.len())
+            + self
+                .prepared
+                .values()
+                .flatten()
+                .filter(|item| item.checking)
+                .count()
     }
 
     fn remove(&mut self, id: &str) {
-        if let Some((_, job)) = self.job.as_ref().filter(|(active, _)| active == id) {
+        if let Some((active, job)) = self
+            .job
+            .as_mut()
+            .filter(|(active, _)| active.as_deref() == Some(id))
+        {
+            *active = None;
             job.cancel();
         }
         self.items.retain(|pick| pick.id != id);
+        if self.pending_edit.as_deref() == Some(id) {
+            self.pending_edit = None;
+            self.error = None;
+        }
+        if self.items.is_empty() {
+            self.sidebar = false;
+        }
         self.prepared.remove(id);
-        if self.expanded.as_deref() == Some(id) {
-            self.expanded = None;
+        if self.scan.as_ref().is_some_and(|(_, key)| key == id) {
+            self.scan = None;
         }
     }
 
     pub(super) fn leave(&mut self) {
-        if let Some((_, job)) = &self.job {
+        self.sidebar = false;
+        if let Some((active, job)) = &mut self.job {
+            *active = None;
             job.cancel();
         }
         self.prepared.clear();
-        self.expanded = None;
-        self.folder = None;
+        self.scan = None;
+        self.pending_edit = None;
         self.error = None;
     }
 }
 
-enum Lookup {
-    Ready(Inspection),
-    Pending(Job),
-}
-
 impl App {
-    fn save_picks(&mut self) -> Task<Message> {
+    fn showing_selection(&self) -> bool {
+        self.panel == Panel::Selection || self.selection.in_sidebar()
+    }
+
+    fn added_pick(&mut self) -> Task<Message> {
+        if self.selection.wide {
+            self.selection.sidebar = true;
+        }
+        self.capture_selected();
+        self.tick_selection();
+        self.save_picks()
+    }
+
+    pub(super) fn save_picks(&mut self) -> Task<Message> {
+        self.capture_selected();
         let Some(desktop) = self.desktop.clone().filter(|_| !self.example) else {
             return Task::none();
         };
@@ -259,7 +271,7 @@ impl App {
         )
     }
 
-    fn catalog_source(&self, kind: SearchKind, key: &str) -> Option<Source> {
+    pub(super) fn catalog_source(&self, kind: SearchKind, key: &str) -> Option<Source> {
         if let Some(page) = self
             .catalog
             .album()
@@ -289,142 +301,40 @@ impl App {
         }
     }
 
-    fn selection_destination(
-        &self,
-        plan: &ExportPlan,
-    ) -> Result<Option<DownloadDestination>, String> {
-        let organized = plan.output_kind == OutputKind::File
-            || (plan.output_kind == OutputKind::Folder && plan.mode == CollectionMode::Album);
-        if let Some(library) = self
-            .defaults
-            .active_library()
-            .filter(|_| organized && self.selection.folder.is_none())
-        {
-            return organized_output(library, plan)
-                .map(DownloadDestination::Organized)
-                .map(Some);
-        }
-        let folder = self
-            .selection
-            .folder
-            .as_ref()
-            .or(match &self.defaults.location {
-                DefaultLocation::Downloads => self.folders.downloads.as_ref(),
-                DefaultLocation::Folder(path) => Some(path),
-                DefaultLocation::Ask => None,
-            });
-        Ok(folder.map(|folder| {
-            DownloadDestination::Picked(folder.join(output_name(plan.output_kind, &plan.title)))
-        }))
-    }
-
-    fn prepare_pick(&mut self, id: String, inspection: Result<Inspection, String>) {
-        let result = inspection.and_then(|inspection| {
-            let review = Review::new(inspection, self.defaults.format.into());
-            let plan = review.plan(self.auth.clone())?;
-            let destination = self.selection_destination(&plan);
-            Ok(Prepared { plan, destination })
-        });
-        self.selection.prepared.insert(id, result);
-    }
-
-    fn lookup_pick(&self, source: &Source) -> Result<Lookup, String> {
-        let desktop = || self.desktop.as_ref().ok_or("Music lookup is unavailable.");
-        match source {
-            Source::Song(song) if !song.needs_details() => song.inspection().map(Lookup::Ready),
-            Source::Song(song) => desktop()?
-                .open_youtube_music_song(song.clone())
-                .map(Lookup::Pending),
-            Source::Album { id, .. } => {
-                if let Some(album) = self.catalog.album().filter(|album| &album.id == id) {
-                    return Ok(Lookup::Ready(album.inspection.clone()));
-                }
-                desktop()?
-                    .open_youtube_music_album(id.clone())
-                    .map(Lookup::Pending)
-            }
-            Source::Link(url) => desktop()?
-                .inspect(url.clone(), self.auth.clone())
-                .map(Lookup::Pending),
-        }
-    }
-
-    /// A lookup only runs while the selection is open. Drain cancelled workers
-    /// before reusing the catalog or inspection service.
-    pub(super) fn tick_selection(&mut self) {
-        if let Some((_, job)) = &mut self.selection.job {
-            for _ in 0..64 {
-                let inspection = match job.poll() {
-                    None => return,
-                    Some(Event::Track(_)) => continue,
-                    Some(Event::Catalog(CatalogEvent::Album(page))) => Ok(page.inspection),
-                    Some(Event::Catalog(CatalogEvent::Song(song))) => Ok(*song),
-                    Some(Event::Inspected(inspection)) => Ok(inspection),
-                    Some(Event::Failed(error)) if error.trim_end().ends_with(':') => {
-                        Err("Couldn’t load this link. Check the source or retry.".into())
-                    }
-                    Some(Event::Failed(error)) => Err(error),
-                    Some(_) => Err("Unexpected result while looking up music.".into()),
-                };
-                let (id, _) = self.selection.job.take().expect("active lookup");
-                if self.panel == Panel::Selection
-                    && self.selection.items.iter().any(|pick| pick.id == id)
-                {
-                    self.prepare_pick(id, inspection);
-                }
-                break;
-            }
-        }
-        if self.panel != Panel::Selection || self.selection.job.is_some() || self.close_after_job {
-            return;
-        }
-        while let Some(pick) = self
-            .selection
-            .items
-            .iter()
-            .find(|pick| !self.selection.prepared.contains_key(&pick.id))
-        {
-            let id = pick.id.clone();
-            match self.lookup_pick(&pick.source) {
-                Ok(Lookup::Pending(job)) => {
-                    self.selection.job = Some((id, job));
-                    return;
-                }
-                Ok(Lookup::Ready(inspection)) => self.prepare_pick(id, Ok(inspection)),
-                Err(error) => self.prepare_pick(id, Err(error)),
-            }
-        }
-    }
-
     pub fn can_queue_selection(&self) -> bool {
         !self.busy()
+            && self.showing_selection()
             && !self.example
             && self.desktop.is_some()
             && !self.selection.saving
             && self.selection.save_error.is_none()
-            && self.selection.pending() == 0
-            && !self.selection.missing_folder()
             && self.selection.ready() > 0
+    }
+
+    fn ready_entries(&self) -> Vec<SelectedDownload> {
+        self.selection
+            .items
+            .iter()
+            .filter_map(|pick| {
+                let prepared = self.selection.prepared.get(&pick.id)?.as_ref().ok()?;
+                let destination = prepared.ready_destination()?;
+                Some(SelectedDownload {
+                    identity: prepared.identity.clone(),
+                    plan: ExportPlan {
+                        auth: self.auth.clone(),
+                        ..prepared.plan.clone()
+                    },
+                    destination: destination.clone(),
+                })
+            })
+            .collect()
     }
 
     fn queue_selection(&mut self) -> Task<Message> {
         let Some(desktop) = self.desktop.clone().filter(|_| self.can_queue_selection()) else {
             return Task::none();
         };
-        let entries = self
-            .selection
-            .items
-            .iter()
-            .filter_map(|pick| {
-                let prepared = self.selection.prepared.get(&pick.id)?.as_ref().ok()?;
-                let destination = prepared.destination.as_ref().ok()?.as_ref()?;
-                Some(SelectedDownload {
-                    id: pick.id.clone(),
-                    plan: prepared.plan.clone(),
-                    destination: destination.clone(),
-                })
-            })
-            .collect();
+        let entries = self.ready_entries();
         self.dialog_open = true;
         self.selection.error = None;
         persistence::background(
@@ -436,38 +346,53 @@ impl App {
     fn selection_queued(&mut self, results: Result<Vec<SelectionResult>, String>) -> Task<Message> {
         self.dialog_open = false;
         let mut count = 0;
+        let mut navigation = Task::none();
         match results {
             Ok(results) => {
                 for entry in results {
                     match entry.result {
                         Ok(item) => {
                             self.downloads.insert(item);
-                            self.selection.remove(&entry.id);
+                            self.consume_pick(&entry.identity);
+                            if self
+                                .review
+                                .as_ref()
+                                .is_some_and(|review| review.identity() == entry.identity)
+                            {
+                                navigation = self.finish_editor();
+                            }
                             count += 1;
                         }
                         Err(error) => {
-                            self.selection.prepared.insert(entry.id, Err(error));
+                            self.selection
+                                .prepared
+                                .insert(entry.identity.session_id, Err(error));
                         }
                     }
                 }
             }
             Err(error) => self.selection.error = Some(error),
         }
+        if count > 0 {
+            self.downloads.queued_notice(format!(
+                "Queued {count} download{}",
+                if count == 1 { "" } else { "s" }
+            ));
+        }
         let save = if count > 0 {
             self.save_picks()
         } else {
             Task::none()
         };
+        let save = Task::batch([save, navigation]);
         if self.close_after_job {
             return Task::batch([save, self.close()]);
         }
-        if self.panel != Panel::Selection || count == 0 {
+        if count == 0 {
             return save;
         }
         if self.selection.items.is_empty() {
-            self.selection.leave();
-            self.panel = Panel::Workspace;
-            return Task::batch([save, self.update_downloads(DownloadAction::Toggle)]);
+            return Task::batch([save, self.close_selection()]);
         }
         self.selection.error = Some(format!(
             "Queued {count}. The remaining items need attention."
@@ -475,14 +400,30 @@ impl App {
         save
     }
 
-    fn set_selection_folder(&mut self, folder: Option<PathBuf>) {
-        self.selection.folder = folder;
-        let mut prepared = std::mem::take(&mut self.selection.prepared);
-        for entry in prepared.values_mut().flatten() {
-            entry.destination = self.selection_destination(&entry.plan);
+    fn set_selection_folder(&mut self, id: &str, folder: PathBuf) -> Task<Message> {
+        let Some(pick) = self.selection.items.iter_mut().find(|pick| pick.id == id) else {
+            return Task::none();
+        };
+        pick.once = Some(folder.clone());
+        if self
+            .review
+            .as_ref()
+            .is_some_and(|review| review.identity().session_id == id)
+        {
+            self.destination.once = Some(folder);
+            self.invalidate_album_scan();
         }
-        self.selection.prepared = prepared;
+        if self
+            .selection
+            .scan
+            .as_ref()
+            .is_some_and(|(_, key)| key == id)
+        {
+            self.selection.scan = None;
+        }
+        self.plan_pick(id);
         self.selection.error = None;
+        self.save_picks()
     }
 
     pub(super) fn close_selection(&mut self) -> Task<Message> {
@@ -491,7 +432,7 @@ impl App {
         let focus = if !self.selection.items.is_empty() {
             "review-selection"
         } else if self.catalog.album().is_some() {
-            "review-album"
+            "review-select-all"
         } else if self.catalog.artist().is_some() {
             "artist-back"
         } else {
@@ -514,30 +455,67 @@ impl App {
                 }
             }
             Action::Queued(result) => return self.selection_queued(result),
-            Action::Chosen(result) => {
+            Action::Scanned(token, result) => {
+                if self
+                    .selection
+                    .scan
+                    .as_ref()
+                    .is_some_and(|(request, _)| *request == token)
+                {
+                    if let Some((_, id)) = self.selection.scan.take() {
+                        if let Some(Ok(item)) = self.selection.prepared.get_mut(&id) {
+                            item.checking = false;
+                            match result {
+                                Ok(kept) => item.kept = Some(kept),
+                                Err(error) => item.destination = Err(error),
+                            }
+                        }
+                    }
+                    return self.scan_selection();
+                }
+            }
+            Action::Chosen(id, result) => {
                 self.dialog_open = false;
                 if self.close_after_job {
                     return self.close();
                 }
-                if self.panel == Panel::Selection {
+                if self.showing_selection() {
                     match result {
-                        Ok(Some(path)) => self.set_selection_folder(Some(path)),
+                        Ok(Some(path)) => return self.set_selection_folder(&id, path),
                         Ok(None) => (),
                         Err(error) => self.selection.error = Some(error),
                     }
-                    return operation::focus("selection-folder");
+                    return operation::focus(format!("folder-{id}"));
                 }
             }
-            _ if self.busy()
-                || !self.catalog.visible
-                || self.downloads.is_open()
-                || self.catalog.confirm_replace =>
-            {
+            _ if self.busy() || self.downloads.is_open() || self.catalog.confirm_replace => {
                 return Task::none()
             }
             Action::SaveAgain => return self.save_picks(),
+            Action::KeepAndEdit => {
+                if let Some(id) = self.selection.pending_edit.take() {
+                    self.selection.error = None;
+                    let keep = if self.current_selected() {
+                        Task::none()
+                    } else {
+                        self.toggle_current()
+                    };
+                    return Task::batch([keep, self.edit_pick(&id)]);
+                }
+            }
+            Action::ToggleCurrent if self.panel == Panel::Workspace => {
+                self.selection.pending_edit = None;
+                self.selection.error = None;
+                return self.toggle_current();
+            }
             Action::Toggle(kind, key) if self.panel == Panel::Workspace => {
                 self.catalog.dismiss_song_menu();
+                if self
+                    .active_source()
+                    .is_some_and(|source| source.matches(kind, &key))
+                {
+                    return self.toggle_current();
+                }
                 if let Some(item) = self
                     .selection
                     .items
@@ -552,6 +530,8 @@ impl App {
                     return Task::none();
                 } else if let Some(source) = self.catalog_source(kind, &key) {
                     self.selection.items.push(Pick::new(source));
+                    self.catalog.error = None;
+                    return self.added_pick();
                 } else {
                     return Task::none();
                 }
@@ -569,7 +549,7 @@ impl App {
                         self.selection.error = None;
                         self.selection.items.extend(batch);
                         let save = self.save_picks();
-                        if self.panel == Panel::Workspace {
+                        if self.panel == Panel::Workspace && !self.selection.in_sidebar() {
                             return Task::batch([save, self.update_selection(Action::Open)]);
                         }
                         return save;
@@ -582,15 +562,25 @@ impl App {
             }
             Action::Open if self.panel == Panel::Workspace && !self.selection.items.is_empty() => {
                 self.catalog.dismiss_song_menu();
-                self.panel = Panel::Selection;
+                if self.selection.in_sidebar() {
+                    return self.close_selection();
+                }
+                self.capture_selected();
+                if self.selection.wide {
+                    self.selection.sidebar = true;
+                } else {
+                    self.panel = Panel::Selection;
+                }
                 self.tick_selection();
                 return operation::focus("selection-back");
             }
-            _ if self.panel != Panel::Selection => (),
+            _ if !self.showing_selection()
+                || !matches!(self.panel, Panel::Selection | Panel::Workspace) => {}
             Action::Remove(id) => {
+                let detach = self.detach_pick(&id);
                 self.selection.remove(&id);
                 self.selection.error = None;
-                let save = self.save_picks();
+                let save = Task::batch([self.save_picks(), detach]);
                 if self.selection.items.is_empty() {
                     return Task::batch([save, self.close_selection()]);
                 }
@@ -600,28 +590,22 @@ impl App {
                 self.selection.error = None;
                 self.selection.prepared.remove(&id);
             }
-            Action::Expand(id) => {
-                self.selection.expanded =
-                    (self.selection.expanded.as_ref() != Some(&id)).then_some(id);
-                return super::focus::reveal();
-            }
-            Action::Choose => {
+            Action::Edit(id) => return self.edit_pick(&id),
+            Action::Choose(id) => {
+                let Some(pick) = self.selection.items.iter().find(|pick| pick.id == id) else {
+                    return Task::none();
+                };
                 self.dialog_open = true;
-                let start = self
-                    .selection
-                    .folder
-                    .clone()
-                    .or_else(|| self.folders.downloads.clone());
+                let start = pick.once.clone().or_else(|| self.folders.downloads.clone());
                 return Task::perform(
                     destination_dialog::pick(
-                        "Choose a folder for this selection",
+                        "Choose a folder for this download",
                         start,
                         DialogSelection::Folder,
                     ),
-                    |result| Message::Selection(Action::Chosen(result)),
+                    move |result| Message::Selection(Action::Chosen(id.clone(), result)),
                 );
             }
-            Action::Reset => self.set_selection_folder(None),
             Action::Queue => return self.queue_selection(),
             _ => (),
         }

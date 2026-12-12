@@ -15,7 +15,7 @@ mod user_folders;
 mod worker;
 pub mod youtube_music;
 
-pub use desktop::{Desktop, SessionAction};
+pub use desktop::{Desktop, SelectionLookup, SessionAction};
 pub use downloads::{Download, DownloadDestination, SelectedDownload, SelectionResult};
 pub use user_folders::{can_write_directory, UserFolders};
 pub use worker::{CatalogEvent, Event, Job};

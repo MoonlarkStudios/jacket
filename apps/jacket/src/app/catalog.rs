@@ -1,7 +1,7 @@
 use super::{catalog_media::CatalogMedia, persistence, App, Message, Panel};
 use audio_engine::Inspection;
 use iced::{widget::operation, Task};
-use jacket_core::{CompletionIdentity, SourceLink};
+use jacket_core::SourceLink;
 use jacket_desktop::catalog::{SearchKind, SearchRequest};
 use jacket_desktop::youtube_music::{AlbumEdition, AlbumPage, ArtistPage, SearchHit, SearchItem};
 use jacket_desktop::{CatalogEvent, Job};
@@ -73,7 +73,7 @@ impl CatalogPage {
         match self {
             Self::Search => "album-search",
             Self::Artist { .. } => "artist-back",
-            Self::Album(..) => "review-album",
+            Self::Album(..) => "review-select-all",
         }
     }
 }
@@ -87,12 +87,6 @@ struct BrowsePosition {
 struct HistoryEntry {
     page: CatalogPage,
     position: BrowsePosition,
-}
-
-struct AlbumReview {
-    album_id: String,
-    session_id: String,
-    parked: Option<(CatalogPage, f32)>,
 }
 
 pub struct Catalog {
@@ -114,7 +108,7 @@ pub struct Catalog {
     history: Vec<HistoryEntry>,
     pending_origin: Option<BrowsePosition>,
     review_origin: Option<BrowsePosition>,
-    album_review: Option<AlbumReview>,
+    parked_album: Option<(CatalogPage, f32)>,
     song_focus: Option<String>,
     song_menu: Option<String>,
 }
@@ -140,7 +134,7 @@ impl Catalog {
             history: Vec::new(),
             pending_origin: None,
             review_origin: None,
-            album_review: None,
+            parked_album: None,
             song_focus: None,
             song_menu: None,
         }
@@ -194,17 +188,8 @@ impl Catalog {
         }
     }
 
-    pub(super) fn reviewed_album_on_page(&self, identity: &CompletionIdentity) -> bool {
-        self.album_review.as_ref().is_some_and(|review| {
-            review.session_id == identity.session_id
-                && self
-                    .album()
-                    .is_some_and(|album| album.id == review.album_id)
-        })
-    }
-
     pub(super) fn clear_album_review(&mut self) {
-        self.album_review = None;
+        self.parked_album = None;
     }
 
     pub fn edition_shelf(&self) -> Option<&EditionShelf> {
@@ -316,19 +301,59 @@ impl Catalog {
 
 impl App {
     pub fn reviewing_catalog_album(&self) -> bool {
-        self.catalog.visible
-            && self
-                .review
-                .as_ref()
-                .is_some_and(|review| self.catalog.reviewed_album_on_page(&review.identity()))
+        self.catalog.visible && self.catalog.album().is_some_and(|page| {
+            matches!(self.active_source(), Some(super::selection::Source::Album {id, ..}) if id == &page.id)
+        })
     }
 
     pub(super) fn park_catalog_album(&mut self) {
         if self.reviewing_catalog_album() {
             let page = std::mem::replace(&mut self.catalog.page, CatalogPage::Search);
-            if let Some(review) = &mut self.catalog.album_review {
-                review.parked = Some((page, self.track_scroll));
-            }
+            self.catalog.parked_album = Some((page, self.track_scroll));
+        }
+    }
+
+    /// Return to the same browsing context after either queue action or discard.
+    pub(super) fn finish_editor(&mut self) -> Task<Message> {
+        let was_album = self.reviewing_catalog_album();
+        let browsing = self.catalog.visible;
+        self.clear_review();
+        let panel = self.panel;
+        self.panel = Panel::Workspace;
+        let navigate = if self.close_after_job || (browsing && !was_album) {
+            Task::none()
+        } else if was_album {
+            self.update_catalog(CatalogAction::Back)
+        } else {
+            self.update_catalog(CatalogAction::Browse)
+        };
+        if panel == Panel::Selection {
+            self.panel = panel;
+        }
+        navigate
+    }
+
+    pub(super) fn show_selected_album(
+        &mut self,
+        id: String,
+        inspection: Inspection,
+    ) -> Task<Message> {
+        let origin = self.catalog.review_origin.take();
+        self.catalog.visible = true;
+        self.finish_navigation(
+            CatalogPage::album(Box::new(AlbumPage {
+                id,
+                inspection,
+                artists: Vec::new(),
+            })),
+            origin,
+            None,
+        )
+    }
+
+    pub(super) fn remember_browse_position(&mut self, focus: String) {
+        if self.catalog.visible {
+            self.catalog.review_origin = Some(self.catalog.position(focus, self.track_scroll));
         }
     }
 
@@ -475,6 +500,9 @@ impl App {
                 if let Some(position) = self.catalog.review_origin.take() {
                     return self.restore_catalog_position(position);
                 }
+                if self.catalog.album().is_some() && !self.reviewing_catalog_album() {
+                    return self.update_catalog(CatalogAction::Review);
+                }
                 return Task::batch([
                     self.catalog_scroll(self.catalog.scroll_y),
                     operation::focus(self.catalog.page.initial_focus()),
@@ -510,16 +538,11 @@ impl App {
                 self.catalog.search_due = None;
                 self.catalog.song = None;
                 self.catalog.confirm_replace = false;
-                if let (Some(review), Some(album)) = (&self.review, &mut self.catalog.album_review)
-                {
-                    if review.identity().session_id == album.session_id {
-                        if let Some((page, scroll)) = album.parked.take() {
-                            let origin = self
-                                .catalog
-                                .position("return-to-review".into(), self.track_scroll);
-                            return self.finish_navigation(page, Some(origin), Some(scroll));
-                        }
-                    }
+                if let Some((page, scroll)) = self.catalog.parked_album.take() {
+                    let origin = self
+                        .catalog
+                        .position("return-to-review".into(), self.track_scroll);
+                    return self.finish_navigation(page, Some(origin), Some(scroll));
                 }
                 self.catalog.visible = false;
                 if let Some(focus) = self.catalog.song_focus.take() {
@@ -702,6 +725,9 @@ impl App {
                 if self.catalog.confirm_replace {
                     self.catalog.confirm_replace = false;
                     self.catalog.song = None;
+                    if self.catalog.album().is_some() {
+                        return self.update_catalog(CatalogAction::Back);
+                    }
                     let focus = self
                         .catalog
                         .song_focus
@@ -732,14 +758,43 @@ impl App {
                 if self.catalog.song.is_none() && self.catalog.album().is_none() {
                     return Task::none();
                 }
-                if matches!(action, CatalogAction::ConfirmReview) {
+                let source = if let Some(song) = &self.catalog.song {
+                    song.tracks
+                        .first()
+                        .and_then(|track| {
+                            self.catalog.hits().iter().find_map(|hit| match &hit.item {
+                                SearchItem::Song(song) if song.id == track.id => {
+                                    Some(super::selection::Source::Song(song.clone()))
+                                }
+                                _ => None,
+                            })
+                        })
+                        .unwrap_or_else(|| super::selection::Source::Link(song.source_url.clone()))
+                } else {
+                    let Some(source) = self
+                        .catalog
+                        .album()
+                        .and_then(|page| self.catalog_source(SearchKind::Albums, &page.id))
+                    else {
+                        return Task::none();
+                    };
+                    source
+                };
+                let keep = if matches!(action, CatalogAction::ConfirmReview) {
                     if !self.catalog.confirm_replace {
                         return Task::none();
                     }
-                } else if self.review.is_some() {
+                    let task = self.toggle_current();
+                    if !self.current_selected() {
+                        return task;
+                    }
+                    task
+                } else if self.needs_standalone_save() && !self.same_source(&source) {
                     self.catalog.confirm_replace = true;
                     return operation::focus("keep-current-review");
-                }
+                } else {
+                    Task::none()
+                };
                 let album_id = if self.catalog.song.is_none() {
                     self.catalog.album().map(|album| album.id.clone())
                 } else {
@@ -767,13 +822,9 @@ impl App {
                     } else {
                         0.0
                     };
-                    let admitted = self.finish_inspection_at(inspection, scroll);
-                    if let (Some(album_id), Some(review)) = (album_id, &self.review) {
-                        self.catalog.album_review = Some(AlbumReview {
-                            album_id,
-                            session_id: review.identity().session_id,
-                            parked: None,
-                        });
+                    let admitted =
+                        Task::batch([keep, self.open_catalog_review(source, inspection, scroll)]);
+                    if album_id.is_some() {
                         self.catalog.visible = true;
                         return admitted.chain(operation::focus("review-select-all"));
                     }
@@ -854,7 +905,12 @@ impl App {
         } else {
             position.focus
         };
-        Task::batch([scroll, operation::focus(focus)])
+        let edit = if self.catalog.album().is_some() && !self.reviewing_catalog_album() {
+            self.update_catalog(CatalogAction::Review)
+        } else {
+            Task::none()
+        };
+        Task::batch([scroll, edit, operation::focus(focus)])
     }
 
     fn start_navigation(
@@ -886,11 +942,7 @@ impl App {
             });
         }
         let (scroll, focus) = if self.reviewing_catalog_album() {
-            let parked = self
-                .catalog
-                .album_review
-                .as_mut()
-                .and_then(|album| album.parked.take());
+            let parked = self.catalog.parked_album.take();
             (
                 track_scroll
                     .or_else(|| parked.map(|(_, scroll)| scroll))
@@ -901,6 +953,12 @@ impl App {
             (0.0, initial_focus)
         };
         self.track_scroll = scroll;
+        if self.catalog.album().is_some() && !self.reviewing_catalog_album() {
+            return Task::batch([
+                self.catalog_scroll(0.0),
+                self.update_catalog(CatalogAction::Review),
+            ]);
+        }
         Task::batch([
             self.catalog_scroll(0.0),
             self.restore_scroll(),
@@ -992,7 +1050,7 @@ impl App {
             }
             Ok(CatalogEvent::Song(song)) => {
                 self.catalog.song = Some(song);
-                return Task::done(Message::Catalog(CatalogAction::Review));
+                return self.update_catalog(CatalogAction::Review);
             }
             Err(error) => {
                 if !matches!(pending, Some(CatalogPending::Search))
@@ -1213,7 +1271,7 @@ impl App {
                 let _ =
                     self.update_selection(SelectionAction::Toggle(SearchKind::Songs, id.into()));
             }
-            if scenario == "catalog-selection" {
+            if scenario == "catalog-selection" && !self.selection.in_sidebar() {
                 let _ = self.update_selection(SelectionAction::Open);
             }
         }
@@ -1283,7 +1341,7 @@ mod tests {
     }
 
     #[test]
-    fn album_browsing_previews_every_occurrence_before_opening_review() {
+    fn album_browsing_opens_every_occurrence_in_the_editor() {
         let (mut app, _) = App::new();
         app.loading = false;
         app.catalog_snapshot("catalog-results");
@@ -1298,7 +1356,7 @@ mod tests {
             inspection: album,
             artists: Vec::new(),
         }))));
-        assert!(app.review.is_none());
+        assert!(app.reviewing_catalog_album());
         assert!(app.catalog.visible);
         assert_eq!(app.catalog.album().unwrap().inspection.tracks.len(), 20);
 
