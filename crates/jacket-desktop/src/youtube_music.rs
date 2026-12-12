@@ -2,7 +2,7 @@
 use crate::catalog::SearchKind;
 use audio_engine::{Cancellation, CollectionMode, EngineError, Inspection, Metadata, Track};
 use jacket_core::SourceLink;
-use serde::{de::DeserializeOwned, Deserialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -74,7 +74,7 @@ pub struct ArtistPage {
     pub has_more_releases: bool,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Song {
     pub id: String,
     pub title: String,

@@ -67,6 +67,7 @@ pub(super) fn view(app: &App, compact: bool, height: f32) -> Element<'_, Message
     }
     let desired_height: f32 = match app.panel {
         Panel::Settings | Panel::Access | Panel::Advanced | Panel::Appearance => 625.0,
+        Panel::Selection => 630.0,
         Panel::Location => 325.0,
         Panel::Replace | Panel::Discard | Panel::Close => 226.0,
         Panel::Crop => 640.0,
@@ -101,6 +102,7 @@ fn panel_content(app: &App, compact: bool) -> (&'static str, Element<'_, Message
         Panel::Appearance | Panel::Settings | Panel::Access | Panel::Advanced => {
             ("Settings", preferences::settings(app))
         }
+        Panel::Selection => ("Review selection", super::selection::review(app)),
         Panel::Location => ("For this download", destination::location(app)),
         Panel::Options => ("Export options", options::view(app)),
         Panel::Preview => ("Preview export", preview::view(app, compact)),
@@ -155,6 +157,9 @@ fn panel_content(app: &App, compact: bool) -> (&'static str, Element<'_, Message
 fn actions(app: &App) -> Option<Element<'_, Message>> {
     if app.panel.settings() {
         return Some(preferences::actions(app));
+    }
+    if app.panel == Panel::Selection {
+        return Some(super::selection::actions(app));
     }
     if app.panel == Panel::Location {
         return Some(destination::location_actions(app));

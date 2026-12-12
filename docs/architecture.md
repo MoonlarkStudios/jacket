@@ -78,6 +78,21 @@ small originals. Remote crop preparation holds a separate staged source and
 commits a chosen owned asset only after Apply. Native destination paths are
 translated into the engine's stem/folder/archive contract before export admission.
 
+## Collected sources
+
+The app stores ordered picks in `selection.json` alongside the local preferences.
+Each pick has a UUID and a catalog reference or validated source link. Selection
+writes use temporary file replacement and coalesce while a write is in progress.
+The review panel prepares each source independently, using the current settings
+and access choice. Closing the panel cancels the active lookup and discards
+temporary plans and folder overrides. The editable review has separate storage.
+
+Queue admission runs on a background worker. Each accepted recipe records its
+selection ID before its pick is removed. An item that fails admission stays in
+the selection. Startup reconciles the list against those IDs, so interruption
+between admission and saving the shortened list cannot queue an item twice.
+Repeated links have separate IDs. Selection jobs never retire an editable draft.
+
 ## Review and recovery
 
 Review storage records unfinished work, not an export history. The versioned

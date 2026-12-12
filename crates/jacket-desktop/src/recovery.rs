@@ -28,6 +28,9 @@ pub struct Recovery {
     pub error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_identity: Option<CompletionIdentity>,
+    /// The originating selection entry, independent of any open review.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection_id: Option<String>,
     updated_at: u64,
     #[serde(default)]
     dismissed: bool,
@@ -79,6 +82,7 @@ impl Recovery {
             },
             error: None,
             review_identity: None,
+            selection_id: None,
             updated_at: 0,
             dismissed: false,
             checkpoint_key: None,

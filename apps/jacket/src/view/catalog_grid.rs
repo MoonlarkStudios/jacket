@@ -77,7 +77,7 @@ impl Widget<Message, Theme, Renderer> for AlbumGrid<'_> {
             .enumerate()
             .map(|(index, card)| {
                 let y = (index / self.columns) as f32 * (card_height + CARD_SPACING);
-                stretch_card(card, card_height).move_to((card.bounds().x, y))
+                layout_release(card, card_height).move_to((card.bounds().x, y))
             })
             .collect();
         layout::Node::with_children(Size::new(measured.size().width, height), nodes)
@@ -146,6 +146,23 @@ impl Widget<Message, Theme, Renderer> for AlbumGrid<'_> {
         self.grid
             .overlay(tree, layout, renderer, viewport, translation)
     }
+}
+
+/// Position the independent selection button beside the stretched release footer.
+fn layout_release(stack: &layout::Node, height: f32) -> layout::Node {
+    let [card, toggle] = stack.children() else {
+        unreachable!("a release has an album card and a selection button");
+    };
+    let width = stack.size().width;
+    let inset = 12.0;
+    let position = (
+        width - inset - toggle.size().width,
+        height - inset - toggle.size().height,
+    );
+    layout::Node::with_children(
+        Size::new(width, height),
+        vec![stretch_card(card, height), toggle.clone().move_to(position)],
+    )
 }
 
 fn stretch_card(card: &layout::Node, height: f32) -> layout::Node {

@@ -554,7 +554,7 @@ pub fn settings(app: &App) -> Element<'_, Message> {
     .into()
 }
 
-fn full_path(stem: &Path, format: AudioFormat) -> String {
+pub(super) fn full_path(stem: &Path, format: AudioFormat) -> String {
     let mut path = stem.display().to_string();
     if matches!(format, AudioFormat::Mp3) {
         path.push_str(".mp3");

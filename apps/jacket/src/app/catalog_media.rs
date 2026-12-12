@@ -83,16 +83,26 @@ impl CatalogMedia {
 impl App {
     pub(super) fn tick_catalog_media(&mut self) -> Task<Message> {
         let catalog = &mut self.catalog;
-        if self.panel != Panel::Workspace
+        if !matches!(self.panel, Panel::Workspace | Panel::Selection)
             || !catalog.visible
-            || (catalog.search_home() && catalog.query.trim() != catalog.searched)
+            || (self.panel == Panel::Workspace
+                && catalog.search_home()
+                && catalog.query.trim() != catalog.searched)
         {
             return Task::none();
         }
         let Some(desktop) = self.desktop.clone() else {
             return Task::none();
         };
-        let urls: Vec<_> = if let Some(album) = catalog.album() {
+        let urls: Vec<_> = if self.panel == Panel::Selection {
+            self.selection
+                .items
+                .iter()
+                .filter_map(|pick| self.selection.artwork(pick))
+                .take(CACHE_SIZE)
+                .map(|url| (url.to_owned(), ThumbnailShape::Square))
+                .collect()
+        } else if let Some(album) = catalog.album() {
             album
                 .inspection
                 .artwork_url

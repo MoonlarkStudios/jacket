@@ -235,7 +235,7 @@ impl Catalog {
         }
     }
 
-    fn result(&self, kind: SearchKind, id: &str) -> Option<SearchItem> {
+    pub(super) fn result(&self, kind: SearchKind, id: &str) -> Option<SearchItem> {
         if self.confirm_replace || (self.search_home() && self.query.trim() != self.searched) {
             return None;
         }
@@ -1205,6 +1205,17 @@ impl App {
                 page: CatalogPage::Search,
                 position: self.catalog.position(focus, self.track_scroll),
             });
+        }
+        if matches!(scenario, "catalog-picks" | "catalog-selection") {
+            use super::SelectionAction;
+            self.catalog.filter = Some(SearchKind::Songs);
+            for id in ["abcdefghijk", "bcdefghijkl", "defghijklmn"] {
+                let _ =
+                    self.update_selection(SelectionAction::Toggle(SearchKind::Songs, id.into()));
+            }
+            if scenario == "catalog-selection" {
+                let _ = self.update_selection(SelectionAction::Open);
+            }
         }
         if scenario != "catalog-results-loading" {
             self.catalog.media.complete(

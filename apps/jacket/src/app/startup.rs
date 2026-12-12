@@ -77,6 +77,7 @@ impl App {
             review: None,
             catalog,
             downloads: super::downloads::Downloads::default(),
+            selection: Default::default(),
             catalog_job: None,
             job: None,
             url: String::new(),
@@ -214,6 +215,8 @@ impl App {
                     Some(
                         scenario @ ("catalog"
                         | "catalog-results"
+                        | "catalog-picks"
+                        | "catalog-selection"
                         | "catalog-results-loading"
                         | "catalog-artist"
                         | "catalog-album"

@@ -93,6 +93,9 @@ pub(super) fn view(app: &App, compact: bool) -> Element<'_, Message> {
             .style(move |_| p.surface(p.colors.panel)),
         );
     }
+    if !app.selection.items.is_empty() && !catalog.confirm_replace {
+        layout = layout.push(super::selection::tray(app, compact));
+    }
     layout.into()
 }
 
@@ -212,6 +215,9 @@ fn album_view<'a>(app: &'a App, album: &'a AlbumPage, compact: bool) -> Element<
                 .style(move |_| p.surface(p.colors.panel)),
         );
     }
+    if !app.selection.items.is_empty() && !reviewing && !app.catalog.confirm_replace {
+        view = view.push(super::selection::tray(app, compact));
+    }
     view.into()
 }
 
@@ -267,6 +273,11 @@ fn search_header(app: &App, compact: bool, landing: bool) -> Element<'_, Message
             !app.busy(),
             false,
         ));
+    }
+    if landing && catalog.query.is_empty() && app.review.is_none() && app.result.is_none() {
+        filters = filters
+            .push(space::horizontal())
+            .push(super::selection::paste(app));
     }
     let mut header = column![intro, search_field(app, landing)].align_x(if landing {
         Alignment::Center
@@ -374,6 +385,15 @@ fn search_field(app: &App, landing: bool) -> Element<'_, Message> {
     let input = text_input("Artist, album, song or YouTube link", &catalog.query)
         .id("album-search")
         .on_input_maybe(editing.then_some(|query| Message::Catalog(Action::Query(query))))
+        // iced strips newlines from single-line inputs. Read the original paste
+        // when a list of links would otherwise be joined into one invalid URL.
+        .on_paste_maybe(editing.then_some(|query: String| {
+            if query.trim_start().starts_with("https://") && query.matches("https://").count() > 1 {
+                Message::Selection(crate::app::SelectionAction::Paste)
+            } else {
+                Message::Catalog(Action::Query(query))
+            }
+        }))
         .on_submit_maybe(submit)
         .size(16)
         .padding(Padding {
@@ -442,46 +462,48 @@ fn album_header<'a>(app: &'a App, page: &'a AlbumPage, compact: bool) -> Element
             cover_size,
         )
     };
-    let actions: Element<'_, Message> =
-        if let Some(review) = app.review.as_ref().filter(|_| reviewing) {
-            if app.panel.review_tool() {
-                space().into()
-            } else {
-                workspace::collection_actions(app, review)
-            }
+    let actions: Element<'_, Message> = if let Some(review) =
+        app.review.as_ref().filter(|_| reviewing)
+    {
+        if app.panel.review_tool() {
+            space().into()
         } else {
-            let mut actions = row![
-                action(
-                    app,
-                    "review-album",
-                    "Review & queue",
-                    Action::Review,
-                    idle,
-                    true
-                ),
-                action(
-                    app,
-                    "toggle-editions",
-                    if app.catalog.edition_shelf().is_some_and(|shelf| shelf.open) {
-                        "Hide editions"
-                    } else {
-                        "Other editions"
-                    },
-                    Action::ToggleEditions,
-                    idle,
-                    false,
-                ),
-            ]
-            .spacing(8);
-            if let Some(status) = app.downloads.status_for(&album.source_url) {
-                actions = actions.push(text(status).size(12).color(p.colors.accent));
-            }
-            actions
-                .align_y(Alignment::Center)
-                .wrap()
-                .vertical_spacing(6)
-                .into()
-        };
+            workspace::collection_actions(app, review)
+        }
+    } else {
+        let mut actions = row![
+            action(
+                app,
+                "review-album",
+                "Review & queue",
+                Action::Review,
+                idle,
+                true
+            ),
+            action(
+                app,
+                "toggle-editions",
+                if app.catalog.edition_shelf().is_some_and(|shelf| shelf.open) {
+                    "Hide editions"
+                } else {
+                    "Other editions"
+                },
+                Action::ToggleEditions,
+                idle,
+                false,
+            ),
+            super::selection::toggle(app, jacket_desktop::catalog::SearchKind::Albums, &page.id),
+        ]
+        .spacing(8);
+        if let Some(status) = app.downloads.status_for(&album.source_url) {
+            actions = actions.push(text(status).size(12).color(p.colors.accent));
+        }
+        actions
+            .align_y(Alignment::Center)
+            .wrap()
+            .vertical_spacing(6)
+            .into()
+    };
     column![
         navigation(app, "album-back", idle, reviewing),
         row![

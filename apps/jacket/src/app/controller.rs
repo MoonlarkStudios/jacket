@@ -83,6 +83,7 @@ impl App {
     }
     pub fn busy(&self) -> bool {
         self.job.is_some()
+            || (self.panel != Panel::Selection && self.selection.looking_up())
             || self.catalog_job.is_some()
             || self.dialog_open
             || self.loading
@@ -167,6 +168,7 @@ impl App {
                     Ok(boot) => {
                         self.recovery = boot.recovery;
                         self.downloads.items = boot.downloads;
+                        self.selection.items = boot.picks;
                         self.appearance = boot.appearance;
                         self.appearance_valid = boot.appearance_valid;
                         self.defaults = boot.defaults;
@@ -220,6 +222,7 @@ impl App {
                 }
             }
             Message::Tick => return self.tick(),
+            Message::Selection(action) => return self.update_selection(action),
             Message::Downloads(action) => return self.update_downloads(action),
             Message::Settings(action) => return self.update_settings(action),
             Message::DownloadQueued(identity, result) => {
@@ -231,6 +234,9 @@ impl App {
             }
             Message::ThemeShortcut(preset) if self.panel == Panel::Appearance => {
                 return self.update(Message::ThemePreset(preset))
+            }
+            Message::Save if self.panel == Panel::Selection => {
+                return self.update_selection(super::SelectionAction::Queue);
             }
             Message::PrimaryAction => {
                 return match self.panel {
@@ -296,7 +302,12 @@ impl App {
                 self.intent = SourceIntent::Song;
                 self.source_error = None;
             }
-            Message::Pasted(url) if !self.busy() && !self.panel.review_tool() => {
+            Message::Pasted(url) if self.catalog.visible && url.split_whitespace().count() > 1 => {
+                return self.update_selection(super::SelectionAction::Pasted(url));
+            }
+            Message::Pasted(url)
+                if !self.busy() && !self.panel.review_tool() && self.panel != Panel::Selection =>
+            {
                 self.catalog.visible = false;
                 self.url = url.trim().to_owned();
                 self.intent = SourceIntent::Song;
@@ -553,7 +564,11 @@ impl App {
                     && ((!self.panel.review_tool()
                         && !matches!(
                             self.panel,
-                            Panel::Editor | Panel::Cover | Panel::Crop | Panel::Location
+                            Panel::Editor
+                                | Panel::Cover
+                                | Panel::Crop
+                                | Panel::Location
+                                | Panel::Selection
                         ))
                         || panel == self.panel) =>
             {
@@ -580,6 +595,9 @@ impl App {
             Message::ClosePanel => {
                 if self.dialog_open {
                     return Task::none();
+                }
+                if self.panel == Panel::Selection {
+                    return self.close_selection();
                 }
                 if self.panel == Panel::Location {
                     return self.close_location();
@@ -805,6 +823,9 @@ impl App {
                 Err(error) => self.error = Some(error),
             },
             Message::CloseRequested(id) => {
+                if self.panel == Panel::Selection {
+                    self.selection.leave();
+                }
                 self.close_window = Some(id);
                 if self.job.is_some()
                     || self.catalog_job.is_some()
@@ -948,6 +969,9 @@ impl App {
                     }
                     Err(error) => self.error = Some(format!("Theme could not be loaded: {error}")),
                 }
+            }
+            Message::PasteLink if self.panel == Panel::Selection => {
+                return self.update_selection(super::SelectionAction::Paste);
             }
             Message::PasteLink if !self.busy() && !self.panel.review_tool() => {
                 return iced::clipboard::read()

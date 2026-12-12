@@ -134,7 +134,7 @@ impl Downloads {
             })
     }
 
-    fn insert(&mut self, item: Download) {
+    pub(super) fn insert(&mut self, item: Download) {
         match self
             .items
             .binary_search_by(|entry| entry.recipe.job_id.cmp(&item.recipe.job_id))

@@ -199,13 +199,7 @@ impl App {
         self.destination.queue_error = None;
         let library = self.library();
         if let Some(folder) = library.filter(|_| !save_as) {
-            let output = if self.is_album_folder() {
-                folder.album(&plan)
-            } else {
-                let stem = folder.resolve(&plan.tracks[0].metadata);
-                OrganizedOutput::new(folder.root.clone(), stem).map_err(|error| error.to_string())
-            };
-            return match output {
+            return match organized_output(folder, &plan) {
                 Ok(output) => self.begin_export(plan, ExportDestination::Organized(output)),
                 Err(error) => {
                     self.error = Some(error);
@@ -276,7 +270,19 @@ impl App {
     }
 }
 
-fn output_name(kind: OutputKind, title: &str) -> String {
+pub(super) fn organized_output(
+    folder: &MusicFolder,
+    plan: &ExportPlan,
+) -> Result<OrganizedOutput, String> {
+    if plan.output_kind == OutputKind::Folder {
+        folder.album(plan)
+    } else {
+        let stem = folder.resolve(&plan.tracks[0].metadata);
+        OrganizedOutput::new(folder.root.clone(), stem).map_err(|error| error.to_string())
+    }
+}
+
+pub(super) fn output_name(kind: OutputKind, title: &str) -> String {
     let mut name = audio_engine::export::sanitize_component(title);
     if kind == OutputKind::Zip && !is_zip(Path::new(&name)) {
         name.push_str(".zip");

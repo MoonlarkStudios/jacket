@@ -35,6 +35,18 @@ impl Download {
     }
 }
 
+pub struct SelectedDownload {
+    pub id: String,
+    pub plan: ExportPlan,
+    pub destination: DownloadDestination,
+}
+
+#[derive(Clone)]
+pub struct SelectionResult {
+    pub id: String,
+    pub result: Result<Download, String>,
+}
+
 #[derive(Clone)]
 pub enum DownloadDestination {
     Picked(PathBuf),
@@ -104,6 +116,64 @@ impl Desktop {
             let _ = self.retire_queued_review(&identity);
             return Ok(existing);
         }
+        let download = self.admit(plan, destination, Some(identity.clone()), None)?;
+        // The recipe now owns the work. Startup can retry retiring its exact draft.
+        let _ = self.retire_queued_review(&identity);
+        Ok(download)
+    }
+
+    /// Queue each selected source independently. Read the queue once under the
+    /// admission lock so a retry after a partial write can reuse committed jobs.
+    pub fn queue_selection(
+        &self,
+        entries: Vec<SelectedDownload>,
+    ) -> Result<Vec<SelectionResult>, String> {
+        let _guard = self
+            .download_claim()
+            .lock()
+            .map_err(|_| "Downloads is unavailable.")?;
+        let mut requested = std::collections::HashSet::new();
+        if entries
+            .iter()
+            .any(|entry| entry.id.is_empty() || !requested.insert(&entry.id))
+        {
+            return Err("Every selection entry needs a distinct identifier.".into());
+        }
+        let mut admitted = std::collections::HashMap::new();
+        for item in self.downloads()? {
+            if let Some(id) = item
+                .recipe
+                .selection_id
+                .as_ref()
+                .filter(|id| requested.contains(id))
+            {
+                admitted.insert(id.clone(), item);
+            }
+        }
+        let mut results = Vec::with_capacity(entries.len());
+        for SelectedDownload {
+            id,
+            plan,
+            destination,
+        } in entries
+        {
+            let result = if let Some(item) = admitted.remove(&id) {
+                Ok(item)
+            } else {
+                self.admit(plan, destination, None, Some(id.clone()))
+            };
+            results.push(SelectionResult { id, result });
+        }
+        Ok(results)
+    }
+
+    fn admit(
+        &self,
+        plan: ExportPlan,
+        destination: DownloadDestination,
+        review: Option<CompletionIdentity>,
+        selection_id: Option<String>,
+    ) -> Result<Download, String> {
         let (path, organized) = match &destination {
             DownloadDestination::Picked(path) => {
                 if path
@@ -130,7 +200,8 @@ impl Desktop {
                 (output.path(), Some(output))
             }
         };
-        let mut recipe = Self::export_recipe(plan, path, organized, Some(identity.clone()))?;
+        let mut recipe = Self::export_recipe(plan, path, organized, review)?;
+        recipe.selection_id = selection_id;
         let root = self.downloads_root();
         recovery::private_directory(&root).map_err(|error| error.to_string())?;
         crate::reviews::sync_directory(self.data_directory()).map_err(|error| error.to_string())?;
@@ -138,8 +209,6 @@ impl Desktop {
             recovery::job_directory(&root, &recipe.job_id).map_err(|error| error.to_string())?;
         recipe.save(&path).map_err(|error| error.to_string())?;
         crate::reviews::sync_directory(&root).map_err(|error| error.to_string())?;
-        // The recipe now owns the work. Startup can retry retiring its exact draft.
-        let _ = self.retire_queued_review(&identity);
         Ok(Download {
             recipe,
             result: None,
@@ -363,6 +432,36 @@ mod tests {
                 review.identity(),
             )
             .unwrap()
+    }
+
+    #[test]
+    fn failed_picks_do_not_block_other_sources_and_retries_keep_their_original_jobs() {
+        let root = tempfile::tempdir().unwrap();
+        let desktop = desktop(root.path());
+        let make = |id: &str, file: &str| SelectedDownload {
+            id: id.to_owned(),
+            plan: song("Repeated").plan(AuthOptions::default()).unwrap(),
+            destination: DownloadDestination::Picked(root.path().join(file)),
+        };
+        let batch = desktop
+            .queue_selection(vec![
+                make("first", "First"),
+                make("missing", "disconnected/Second"),
+                make("repeat", "Third"),
+            ])
+            .unwrap();
+        let first = batch[0].result.as_ref().unwrap();
+        assert!(batch[1].result.is_err());
+        assert!(batch[2].result.is_ok());
+        assert_eq!(desktop.downloads().unwrap().len(), 2);
+        let retried = desktop
+            .queue_selection(vec![make("first", "Changed"), make("missing", "Recovered")])
+            .unwrap();
+        let original = retried[0].result.as_ref().unwrap();
+        assert_eq!(original.recipe.job_id, first.recipe.job_id);
+        assert_eq!(original.recipe.output_path, first.recipe.output_path);
+        assert!(retried[1].result.is_ok());
+        assert_eq!(desktop.downloads().unwrap().len(), 3);
     }
 
     #[test]

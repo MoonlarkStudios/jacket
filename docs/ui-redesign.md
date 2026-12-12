@@ -42,6 +42,19 @@ pretending a download has already resolved them. Audio files, folders and ZIPs
 keep their distinct contents. Choosing no artwork suppresses the cover from the
 export presentation. Modal actions remain outside the scrolling content.
 
+## Collecting music
+
+**+** adds a song or album while keeping the current results and scroll position.
+The button becomes a checkmark. The selection tray appears on the first pick and
+stays visible across search and artist pages. The release card and its selection
+button are separate keyboard targets. **Paste links** also accepts one link per
+line and validates the entire paste before adding anything.
+
+**Review selection** shows one destination per source. **Details** expands a
+source in place. The folder control applies to every entry in this selection.
+When a lookup fails, the user can retry or remove that entry and still queue the
+ready items. Closing the panel leaves an earlier song or album review untouched.
+
 ## Destinations and settings
 
 The review and preview share a **Save to** control. It shows the output path

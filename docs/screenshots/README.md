@@ -7,6 +7,8 @@ and queue entries. Example mode disables downloads.
 
 | Screen | Theme | Window |
 | --- | --- | --- |
+| [Collect songs across searches](native-picks-dark.png) | Jacket Dark | 600 × 600 |
+| [Review the selection](native-selection-light.png) | Jacket Light | 600 × 600 |
 | [Song details and cover controls](native-song-dark.png) | Jacket Dark | 1180 × 800 |
 | [Album review and track selection](native-album-compact-light.png) | Jacket Light | 600 × 600 |
 | [Download defaults](native-settings-dark.png) | Jacket Dark | 600 × 600 |

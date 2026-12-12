@@ -1940,6 +1940,7 @@ dependencies = [
  "tokio",
  "toml",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]

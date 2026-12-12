@@ -57,6 +57,8 @@ impl App {
         self.close_after_job = true;
         if self.job.is_some()
             || self.catalog_job.is_some()
+            || self.selection.saving
+            || self.selection.looking_up()
             || self.downloads.active().is_some()
             || self.downloads.writing()
             || self.dialog_open

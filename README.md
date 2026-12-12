@@ -56,6 +56,25 @@ previous page and restores your filter, scroll position, and focused result.
 Use **Other editions** on an album to compare release names, years, and track
 counts where YouTube Music supplies them.
 
+### Collect as you browse
+
+Select **+** beside a song or album to keep it in the tray while you browse.
+Select the checkmark to remove it. Opening a result still takes you to that
+song or album. You can also paste several YouTube links into the search field
+or choose **Paste links**. Separate links with spaces or newlines. Repeated
+links stay separate, and a song link with playlist context selects the song.
+
+Choose **Review** in the tray to check tracks and destinations. **Choose folder
+for all…** sends this batch to one folder, bypassing library matching. Otherwise
+Jacket uses the current download defaults. **Keep browsing** retains your picks
+and clears the temporary folder. Queue the ready items together with the button
+or Ctrl/Cmd+S. Each source gets its own entry in Downloads. Failed lookups stay
+in the tray for retry. To edit tags or select tracks individually, open the
+song or album directly.
+
+Jacket saves up to 100 picks locally across restarts. It looks up missing
+details when you open the selection. No downloads start until you queue them.
+
 ## Prepare your audio
 
 1. Paste an HTTPS YouTube or YouTube Music song, album or playlist link. When the
