@@ -19,6 +19,9 @@ pub struct Preferences {
     pub shared_artwork_asset: Option<String>,
     #[serde(default)]
     pub output_kind: OutputKind,
+    /// Older drafts inherit the application's location until the defaults change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination: Option<crate::ReviewLocation>,
 }
 
 impl Preferences {
@@ -98,6 +101,7 @@ impl Preferences {
                 })
             },
             shared_artwork_asset: None,
+            destination: None,
             output_kind: if song {
                 OutputKind::File
             } else {
@@ -129,6 +133,7 @@ impl Preferences {
             artwork_mode: plan.artwork_mode,
             shared_artwork: plan.shared_artwork_url.clone(),
             shared_artwork_asset: plan.shared_artwork_asset.clone(),
+            destination: None,
             output_kind: plan.output_kind,
         }
     }
@@ -159,6 +164,7 @@ impl Default for Preferences {
             artwork_mode: ArtworkMode::PerTrack,
             shared_artwork: None,
             shared_artwork_asset: None,
+            destination: None,
             output_kind: OutputKind::Folder,
         }
     }

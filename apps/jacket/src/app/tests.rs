@@ -1,10 +1,9 @@
-use super::destination::MusicFolder;
 use super::download_settings::DownloadSettings;
 use super::persistence::{persist_review, read_appearance};
 use super::{App, DefaultLocation, FolderTarget, Message, Panel, SettingsAction};
 use crate::example;
 use audio_engine::AudioFormat;
-use jacket_core::Review;
+use jacket_core::{MusicFolder, Review};
 use jacket_desktop::Desktop;
 
 fn desktop() -> (tempfile::TempDir, Desktop) {
@@ -42,8 +41,8 @@ fn inline_song_edits_are_staged_until_apply_and_source_tags_can_be_restored() {
     let (root, desktop) = desktop();
     let mut app = app(desktop);
     app.review = Some(song_review());
-    app.destination.settings.organize = true;
-    app.destination.settings.library = Some(MusicFolder {
+    app.defaults.organize = true;
+    app.defaults.library = Some(MusicFolder {
         root: root.path().to_path_buf(),
         rule: jacket_core::PathRule::default(),
     });
@@ -947,8 +946,8 @@ fn organized_preview_uses_the_selected_tracks_effective_tags_and_updates_after_e
     use audio_engine::OutputKind;
     let (root, desktop) = desktop();
     let mut app = app(desktop);
-    app.destination.settings.organize = true;
-    app.destination.settings.library = Some(MusicFolder {
+    app.defaults.organize = true;
+    app.defaults.library = Some(MusicFolder {
         root: root.path().to_owned(),
         rule: "{{album_artist}}/{{album}}/{{song}}".parse().unwrap(),
     });
@@ -986,8 +985,8 @@ fn songs_and_album_folders_share_the_library_path_and_save_as_remains_available(
     let (root, desktop) = desktop();
     let mut app = app(desktop);
     let root = root.path().canonicalize().unwrap();
-    app.destination.settings.organize = true;
-    app.destination.settings.library = Some(MusicFolder {
+    app.defaults.organize = true;
+    app.defaults.library = Some(MusicFolder {
         root: root.clone(),
         rule: jacket_core::PathRule::default(),
     });
@@ -1054,7 +1053,7 @@ fn a_missing_system_location_or_an_explicit_ask_uses_the_picker() {
         if location == DefaultLocation::Ask {
             app.folders.downloads = Some(root.path().into());
         }
-        app.destination.settings.location = location;
+        app.defaults.location = location;
         assert!(app.output_path().is_none());
         let _ = app.update(Message::Save);
         assert!(app.pending_plan.is_some());
@@ -1073,7 +1072,6 @@ fn a_one_time_folder_overrides_an_album_scan_and_expires_with_the_review() {
         root: root.path().to_owned(),
         rule: Default::default(),
     });
-    app.destination = app.defaults.clone().into();
     let library = app.music_album_path().unwrap();
     let _ = app.update(Message::Tick);
     let scan = app.album_scan;
@@ -1152,10 +1150,150 @@ fn applying_a_later_format_change_does_not_revive_a_dismissed_location_change() 
     let _ = app.update_settings(SettingsAction::ApplyDefaults);
     assert_eq!(app.ordinary_folder(), Some(once.as_path()));
     assert_eq!(
-        app.destination.settings.location,
+        app.review
+            .as_ref()
+            .unwrap()
+            .preferences
+            .destination
+            .as_ref()
+            .unwrap()
+            .location,
         DefaultLocation::Downloads
     );
     assert_eq!(app.defaults.location, DefaultLocation::Ask);
+}
+
+#[test]
+fn applying_an_ordinary_folder_never_enables_a_dismissed_library() {
+    let (root, desktop) = desktop();
+    let mut app = app(desktop);
+    app.example = true;
+    app.folders.music = Some(root.path().join("Library"));
+    let _ = app.update(Message::OpenPanel(Panel::Settings));
+    let _ = app.update_settings(SettingsAction::Organize(true));
+    let _ = app.update(Message::Save);
+    let _ = app.update_settings(SettingsAction::DismissDefaults);
+
+    let folder = root.path().join("Practice");
+    let _ = app.update(Message::OpenPanel(Panel::Settings));
+    let _ = app.update_settings(SettingsAction::Location(DefaultLocation::Folder(
+        folder.clone(),
+    )));
+    let _ = app.update(Message::Save);
+    let _ = app.update_settings(SettingsAction::ApplyDefaults);
+    assert!(app.defaults.organize);
+    assert!(app.library().is_none());
+    assert_eq!(app.output_path(), Some(folder.join("Room to breathe")));
+}
+
+#[test]
+fn a_library_change_does_not_change_a_zip_destination_or_revive_a_dismissed_folder() {
+    let (root, desktop) = desktop();
+    let mut app = app(desktop);
+    app.example = true;
+    app.folders.music = Some(root.path().join("Library"));
+    app.folders.downloads = Some(root.path().join("Downloads"));
+    app.review.as_mut().unwrap().preferences.output_kind = audio_engine::OutputKind::Zip;
+    let once = root.path().join("Practice");
+    app.destination.once = Some(once.clone());
+    let _ = app.update(Message::OpenPanel(Panel::Settings));
+    let _ = app.update_settings(SettingsAction::Location(DefaultLocation::Ask));
+    let _ = app.update(Message::Save);
+    let _ = app.update_settings(SettingsAction::DismissDefaults);
+
+    let _ = app.update(Message::OpenPanel(Panel::Settings));
+    let _ = app.update_settings(SettingsAction::Organize(true));
+    let _ = app.update(Message::Save);
+    let _ = app.update_settings(SettingsAction::ApplyDefaults);
+    assert_eq!(app.output_path(), Some(once.join("Room to breathe.zip")));
+    assert_eq!(app.default_folder(), app.folders.downloads.as_deref());
+    let _ = app.update(Message::OpenPanel(Panel::Location));
+    let _ = app.update_settings(SettingsAction::UseOnce(None));
+    app.review.as_mut().unwrap().preferences.output_kind = audio_engine::OutputKind::Folder;
+    assert!(app.library().is_some());
+}
+
+#[test]
+fn a_one_time_folder_preserves_the_offer_to_apply_a_new_format() {
+    let (root, desktop) = desktop();
+    let mut app = app(desktop);
+    app.example = true;
+    let _ = app.update(Message::OpenPanel(Panel::Settings));
+    let _ = app.update_settings(SettingsAction::Format(crate::settings::FormatChoice::Mp3));
+    let _ = app.update_settings(SettingsAction::Location(DefaultLocation::Ask));
+    let _ = app.update(Message::Save);
+    let _ = app.update(Message::OpenPanel(Panel::Location));
+    let _ = app.update_settings(SettingsAction::UseOnce(Some(root.path().into())));
+    let changes = app.destination.offer_defaults.unwrap();
+    assert!(changes.format && !changes.library && !changes.location);
+    let _ = app.update_settings(SettingsAction::ApplyDefaults);
+    assert_eq!(app.ordinary_folder(), Some(root.path()));
+    assert_eq!(app.review.unwrap().preferences.format, AudioFormat::Mp3);
+}
+
+#[test]
+fn a_restored_review_keeps_its_library_until_a_new_location_is_applied() {
+    for apply in [false, true] {
+        let (root, desktop) = desktop();
+        let mut original = app(desktop.clone());
+        original.example = true;
+        original.desktop = None;
+        original.defaults.organize = true;
+        original.defaults.library = Some(MusicFolder {
+            root: root.path().join("Music"),
+            rule: "{{album}}/{{song}}".parse().unwrap(),
+        });
+        let _ = original.finish_inspection(example::album());
+        original.folders.downloads = Some(root.path().join("Downloads"));
+        let before = original.output_path().unwrap();
+        let _ = original.update(Message::OpenPanel(Panel::Settings));
+        let _ = original.update_settings(SettingsAction::Organize(false));
+        let _ = original.update(Message::Save);
+        let _ = original.update_settings(if apply {
+            SettingsAction::ApplyDefaults
+        } else {
+            SettingsAction::DismissDefaults
+        });
+        let expected = if apply {
+            root.path().join("Downloads/Room to breathe")
+        } else {
+            before
+        };
+        assert_eq!(original.output_path().as_ref(), Some(&expected));
+        persist_review(&desktop, original.review.unwrap().draft()).unwrap();
+        let mut restored = app(desktop.clone());
+        restored.defaults = original.defaults;
+        restored.folders = original.folders;
+        restored.review =
+            Some(Review::from_draft(desktop.load_review().unwrap().unwrap()).unwrap());
+        assert_eq!(restored.output_path(), Some(expected));
+        assert_eq!(restored.library().is_some(), !apply);
+    }
+}
+
+#[test]
+fn access_testing_requires_the_selected_profile_to_be_active() {
+    use crate::settings::BrowserChoice;
+    let (_root, desktop) = desktop();
+    let mut app = app(desktop);
+    let profile = |id: &str| super::ProfileChoice {
+        id: id.to_owned(),
+        label: id.to_owned(),
+    };
+    app.browser = BrowserChoice::Firefox;
+    let _ = app.update(Message::Profile(profile("first")));
+    assert!(!app.selected_profile_active());
+    let _ = app.update(Message::UseSession);
+    assert!(app.selected_profile_active());
+    let _ = app.update(Message::Profile(profile("second")));
+    assert!(!app.selected_profile_active());
+    let _ = app.update(Message::TestAccess);
+    assert!(app.job.is_none() && app.error.is_none());
+    assert_eq!(app.auth.browser_profile.as_deref(), Some("first"));
+    let _ = app.update(Message::UseSession);
+    assert!(app.selected_profile_active());
+    app.browser = BrowserChoice::Chrome;
+    assert!(!app.selected_profile_active());
 }
 
 #[test]
@@ -1209,8 +1347,8 @@ fn a_playlist_saves_directly_from_review_and_can_reopen_its_picker() {
 fn album_scan_cannot_enable_save_for_a_changed_selection_or_destination() {
     let (root, desktop) = desktop();
     let mut app = app(desktop);
-    app.destination.settings.organize = true;
-    app.destination.settings.library = Some(MusicFolder {
+    app.defaults.organize = true;
+    app.defaults.library = Some(MusicFolder {
         root: root.path().to_owned(),
         rule: jacket_core::PathRule::default(),
     });
@@ -1233,7 +1371,7 @@ fn album_scan_cannot_enable_save_for_a_changed_selection_or_destination() {
     let _ = app.update(Message::AlbumScanned(app.album_scan, scan()));
     assert!(current(&app));
 
-    app.destination.settings.library.as_mut().unwrap().root = root.path().join("replacement");
+    app.defaults.library.as_mut().unwrap().root = root.path().join("replacement");
     assert!(!current(&app));
     let _ = app.update(Message::Save);
     assert!(!app.dialog_open);
@@ -1244,8 +1382,8 @@ fn changing_then_cancelling_a_one_off_folder_returns_to_the_same_preview() {
     let (root, desktop) = desktop();
     let mut app = app(desktop);
     app.review = Some(song_review());
-    app.destination.settings.organize = true;
-    app.destination.settings.library = Some(MusicFolder {
+    app.defaults.organize = true;
+    app.defaults.library = Some(MusicFolder {
         root: root.path().into(),
         rule: Default::default(),
     });
@@ -1298,6 +1436,12 @@ fn download_defaults_migrate_legacy_libraries_without_overwriting_damaged_prefer
     );
     write(legacy, 1);
     assert_eq!(read().unwrap().library.unwrap().rule.to_string(), legacy);
+    // A present but invalid preferences file must never revive a legacy library.
+    let current = desktop.data_root().join("download-settings.json");
+    std::fs::write(&current, "null").unwrap();
+    assert!(read().is_err());
+    assert_eq!(std::fs::read_to_string(&current).unwrap(), "null");
+    std::fs::remove_file(current).unwrap();
     write("../{{song}}", 1);
     assert!(read().is_err());
     let damaged = std::fs::read(&file).unwrap();

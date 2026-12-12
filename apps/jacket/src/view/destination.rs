@@ -159,13 +159,18 @@ pub fn save_bar(app: &App, compact: bool) -> Element<'_, Message> {
 
     let mut bar = column![].spacing(8).width(Length::Fill);
     if let Some(changes) = app.destination.offer_defaults.filter(|_| !preview) {
-        let label = match (changes.location, changes.format) {
-            (true, _) if app.destination.once.is_some() => {
-                "Applying new defaults will replace this one-time folder."
+        let label = if app.changes_output(changes) && app.destination.once.is_some() {
+            "Applying new defaults will replace this one-time folder."
+        } else {
+            match (changes.location, changes.library, changes.format) {
+                (false, false, _) => "Audio format saved for new reviews.",
+                (true, false, false) => "Default location saved for new reviews.",
+                (false, true, false) => "Library settings saved for new reviews.",
+                (true, true, false) => "Location and library saved for new reviews.",
+                (true, false, true) => "Location and format saved for new reviews.",
+                (false, true, true) => "Library and format saved for new reviews.",
+                (true, true, true) => "Location, library and format saved for new reviews.",
             }
-            (true, true) => "Location and format saved for new reviews.",
-            (true, false) => "Location saved for new reviews.",
-            _ => "Audio format saved for new reviews.",
         };
         bar = bar.push(
             row![
@@ -249,7 +254,18 @@ pub fn location(app: &App) -> Element<'_, Message> {
     };
     let mut body = column![text(hint).size(13).color(p.colors.text_muted)].spacing(10);
     if let Some(path) = display_path(app) {
-        body = body.push(text(path).size(13).wrapping(text::Wrapping::WordOrGlyph));
+        body = body.push(
+            column![
+                text("Current destination")
+                    .size(12)
+                    .color(p.colors.text_muted),
+                text(path)
+                    .size(13)
+                    .font(style::semibold())
+                    .wrapping(text::Wrapping::WordOrGlyph)
+            ]
+            .spacing(4),
+        );
     }
     let choice = |id, name: &str, folder: Option<std::path::PathBuf>| {
         focus_button::wrap(
@@ -272,19 +288,41 @@ pub fn location(app: &App) -> Element<'_, Message> {
         )
     };
     if app.destination.once.is_some() {
-        body = body.push(choice("use-default", "Use default", None));
+        let reset = if let Some(library) = app.review_library() {
+            format!("Use library · {}", library.root.display())
+        } else if let Some(folder) = app.default_folder() {
+            format!("Use default · {}", folder.display())
+        } else {
+            "Ask when queueing".into()
+        };
+        body = body.push(choice("use-default", &reset, None));
     }
-    for (id, folder) in [
-        ("once-downloads", &app.folders.downloads),
-        ("once-music", &app.folders.music),
-    ] {
-        if let Some(path) = folder {
-            if app.library().is_some() || app.ordinary_folder() != Some(path) {
-                body = body.push(choice(id, &path.display().to_string(), Some(path.clone())));
-            }
-        }
+    for (id, path) in folder_shortcuts(app) {
+        body = body.push(choice(
+            id,
+            &path.display().to_string(),
+            Some(path.to_owned()),
+        ));
     }
     body.into()
+}
+
+fn folder_shortcuts(app: &App) -> Vec<(&'static str, &Path)> {
+    let mut choices = Vec::new();
+    for (id, folder) in [
+        ("once-downloads", app.folders.downloads.as_deref()),
+        ("once-music", app.folders.music.as_deref()),
+    ] {
+        let Some(path) = folder else { continue };
+        if app.destination.once.as_deref() == Some(path)
+            || (app.review_library().is_none() && app.default_folder() == Some(path))
+            || choices.iter().any(|(_, existing)| *existing == path)
+        {
+            continue;
+        }
+        choices.push((id, path));
+    }
+    choices
 }
 
 pub fn location_actions(app: &App) -> Element<'_, Message> {
@@ -336,8 +374,14 @@ pub fn settings(app: &App) -> Element<'_, Message> {
         ),
         DefaultLocation::Ask => "Choose a location when you queue.".into(),
     };
-    let location = column![
-        text("Default location").size(15).font(style::semibold()),
+    let mut location = column![
+        text(if values.organize {
+            "ZIPs and playlist folders"
+        } else {
+            "Default location"
+        })
+        .size(15)
+        .font(style::semibold()),
         row![
             choice(
                 "use-downloads",
@@ -366,6 +410,13 @@ pub fn settings(app: &App) -> Element<'_, Message> {
     ]
     .spacing(8);
 
+    if !values.organize {
+        location = location.push(
+            text("You can choose a different folder for an individual download during review.")
+                .size(12)
+                .color(p.colors.text_muted),
+        );
+    }
     let toggle = |active| Message::Settings(SettingsAction::Organize(active));
     let organize = focus_button::wrap_control(
         "organize-music",
@@ -382,9 +433,9 @@ pub fn settings(app: &App) -> Element<'_, Message> {
                 .size(15)
                 .font(style::semibold()),
             text(if values.organize {
-                "ZIPs and playlist folders still use the default location."
+                "Songs and album folders go directly to your library."
             } else {
-                "Use artist and album folders. Keep matching tracks you already have."
+                "File music by artist and album. Keep matching tracks you already have."
             })
             .size(12)
             .color(p.colors.text_muted),
@@ -445,20 +496,17 @@ pub fn settings(app: &App) -> Element<'_, Message> {
             .align_y(Alignment::Center),
         ]
         .spacing(4);
-        match draft.rule.parse::<PathRule>() {
-            Ok(rule) => {
-                let relative = rule.resolve(&app.music_folder_sample());
-                let path = values
-                    .library
-                    .as_ref()
-                    .map_or_else(|| relative.clone(), |folder| folder.root.join(&relative));
-                details = details.push(
-                    text(full_path(&path, values.format.into()))
-                        .size(13)
-                        .wrapping(text::Wrapping::WordOrGlyph),
-                );
-            }
-            Err(error) => details = details.push(text(error).size(12).color(p.colors.danger)),
+        if let Ok(rule) = draft.rule.parse::<PathRule>() {
+            let relative = rule.resolve(&app.music_folder_sample());
+            let path = values
+                .library
+                .as_ref()
+                .map_or_else(|| relative.clone(), |folder| folder.root.join(&relative));
+            details = details.push(
+                text(full_path(&path, values.format.into()))
+                    .size(13)
+                    .wrapping(text::Wrapping::WordOrGlyph),
+            );
         }
         if draft.customize {
             let input = text_input("{{album_artist}}/{{album}}/{{song}}", &draft.rule)
@@ -481,20 +529,28 @@ pub fn settings(app: &App) -> Element<'_, Message> {
                 .style(move |_| p.panel()),
         );
     }
+    let mut format = column![
+        text("Audio format").size(15).font(style::semibold()),
+        options::format_selector(app, values.format.into(), |value| Message::Settings(
+            SettingsAction::Format(value)
+        ))
+    ]
+    .spacing(8);
+    if !values.organize {
+        format = format.push(
+            text(options::format_description(values.format.into()))
+                .size(12)
+                .color(p.colors.text_muted),
+        );
+    }
     column![
         location,
         rule::horizontal(1).style(p.line()),
         library,
         rule::horizontal(1).style(p.line()),
-        column![
-            text("Audio format").size(15).font(style::semibold()),
-            options::format_selector(app, values.format.into(), |value| Message::Settings(
-                SettingsAction::Format(value)
-            ))
-        ]
-        .spacing(8),
+        format,
     ]
-    .spacing(10)
+    .spacing(if values.organize { 10 } else { 18 })
     .into()
 }
 
@@ -504,4 +560,30 @@ fn full_path(stem: &Path, format: AudioFormat) -> String {
         path.push_str(".mp3");
     }
     path
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folder_shortcuts_exclude_current_and_reset_choices_and_duplicates() {
+        let (mut app, _) = App::new();
+        let downloads = std::env::temp_dir().join("Downloads");
+        let music = std::env::temp_dir().join("Music");
+        app.folders.downloads = Some(downloads.clone());
+        app.folders.music = Some(music.clone());
+        assert_eq!(
+            folder_shortcuts(&app),
+            vec![("once-music", music.as_path())]
+        );
+        app.destination.once = Some(music.clone());
+        assert!(folder_shortcuts(&app).is_empty());
+        app.defaults.location = DefaultLocation::Ask;
+        app.folders.music = Some(downloads.clone());
+        assert_eq!(
+            folder_shortcuts(&app),
+            vec![("once-downloads", downloads.as_path())]
+        );
+    }
 }

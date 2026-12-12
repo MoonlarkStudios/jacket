@@ -86,7 +86,8 @@ In **Settings → Downloads**, keep **Downloads**, select **Choose folder…** f
 a different default, or choose **Ask every time**. If Jacket can't find the
 system Downloads folder, it asks where to save. Set your preferred audio format
 here too. **Save changes** updates new reviews. Choose **Apply to this review**
-to use the changes on an open review.
+to use the latest changes on an open review. **Dismiss** keeps the review’s
+existing location, library and format, even if you restart Jacket.
 
 Turn on **Organize songs and albums** to file songs and album folders by tag.
 Choose a library folder and check the example path. **Customize naming…** edits
@@ -97,8 +98,9 @@ the audio extension once it knows the codec.
 The album preview shows matching recordings to keep, tracks to add and filenames
 that need a numbered copy. Jacket preserves existing audio and sidecar files.
 ZIPs and playlist folders still use the default location. Choosing another
-folder in review creates a separate copy of all selected tracks. **Use default**
-undoes that choice. Closing Jacket before queueing clears the temporary folder.
+folder in review creates a separate copy of all selected tracks. Reopen **Save to**
+to return to your library or default location. Closing Jacket before queueing
+clears the temporary folder.
 
 Use Ctrl/Cmd+L to focus the source, Ctrl/Cmd+S to queue a review and Ctrl/Cmd+,
 to open settings. Ctrl/Cmd+Shift+S opens the native dialog and queues the item

@@ -3,61 +3,47 @@ use super::destination_dialog::{self, Selection};
 use super::{persistence, App, DefaultLocation, Message, Panel};
 use audio_engine::{CollectionMode, ExportPlan, Metadata, OrganizedOutput, OutputKind};
 use iced::Task;
-use jacket_core::PathRule;
+use jacket_core::MusicFolder;
 pub use jacket_desktop::DownloadDestination as ExportDestination;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MusicFolder {
-    pub root: PathBuf,
-    pub rule: PathRule,
-}
-
-impl MusicFolder {
-    fn resolve(&self, metadata: &Metadata) -> PathBuf {
-        self.root.join(self.rule.resolve(metadata))
-    }
-
-    fn album(&self, plan: &ExportPlan) -> Result<OrganizedOutput, String> {
-        let mut paths = plan
-            .tracks
-            .iter()
-            .map(|track| self.resolve(&track.metadata));
-        let first = paths.next().ok_or("Select at least one track.")?;
-        let directory = first.parent().expect("library filenames have a parent");
-        let stems = std::iter::once(first.clone())
-            .chain(paths)
-            .map(|path| {
-                if path.parent() != Some(directory) {
-                    return Err("This rule puts album tracks in different folders. Use a shared rule such as {{album_artist}}/{{album}}/{{song}}, or choose another folder for this download.");
-                }
-                Ok(path.file_name().expect("resolved filename").to_string_lossy().into_owned())
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        OrganizedOutput::album(self.root.clone(), directory.to_owned(), stems)
-            .map_err(|error| error.to_string())
-    }
-}
-
 impl App {
-    pub fn library(&self) -> Option<&MusicFolder> {
-        if self.destination.once.is_some() || !self.destination.settings.organize {
+    pub(super) fn can_organize(&self) -> bool {
+        self.review
+            .as_ref()
+            .is_some_and(|review| review.preferences.output_kind == OutputKind::File)
+            || self.is_album_folder()
+    }
+
+    pub fn review_library(&self) -> Option<&MusicFolder> {
+        if !self.can_organize() {
             return None;
         }
-        let file = self.review.as_ref()?.preferences.output_kind == OutputKind::File;
-        self.destination
-            .settings
-            .library
-            .as_ref()
-            .filter(|_| file || self.is_album_folder())
+        let review = self.review.as_ref()?;
+        match &review.preferences.destination {
+            Some(saved) => saved.library.as_ref(),
+            None => self.defaults.active_library(),
+        }
+    }
+
+    pub fn library(&self) -> Option<&MusicFolder> {
+        self.review_library()
+            .filter(|_| self.destination.once.is_none())
     }
 
     pub fn ordinary_folder(&self) -> Option<&Path> {
-        if let Some(folder) = &self.destination.once {
-            return Some(folder);
-        }
-        match &self.destination.settings.location {
+        self.destination
+            .once
+            .as_deref()
+            .or_else(|| self.default_folder())
+    }
+
+    pub fn default_folder(&self) -> Option<&Path> {
+        let saved = self
+            .review
+            .as_ref()
+            .and_then(|review| review.preferences.destination.as_ref());
+        match saved.map_or(&self.defaults.location, |saved| &saved.location) {
             DefaultLocation::Ask => None,
             DefaultLocation::Downloads => self.folders.downloads.as_deref(),
             DefaultLocation::Folder(path) => Some(path),

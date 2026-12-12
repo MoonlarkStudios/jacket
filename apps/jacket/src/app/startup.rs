@@ -156,7 +156,7 @@ impl App {
             app.folders.music = Some("/Music".into());
             if args.iter().any(|arg| arg == "--organized") {
                 app.defaults.organize = true;
-                app.defaults.library = Some(super::destination::MusicFolder {
+                app.defaults.library = Some(jacket_core::MusicFolder {
                     root: if cfg!(windows) {
                         "C:\\Music".into()
                     } else {
@@ -165,7 +165,6 @@ impl App {
                     rule: jacket_core::PathRule::default(),
                 });
             }
-            app.destination = app.defaults.clone().into();
             let mut inspection = example::album();
             if args.iter().any(|arg| arg == "--song") {
                 inspection.tracks.truncate(1);

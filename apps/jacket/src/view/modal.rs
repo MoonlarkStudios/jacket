@@ -33,6 +33,18 @@ pub(super) fn view(app: &App, compact: bool, height: f32) -> Element<'_, Message
         ]
         .align_y(Alignment::Center),
         rule::horizontal(1).style(p.line()),
+    ]
+    .spacing(if compact && app.panel.settings() {
+        10
+    } else {
+        16
+    });
+    if app.panel.settings() {
+        modal = modal
+            .push(preferences::tabs(app))
+            .push(rule::horizontal(1).style(p.line()));
+    }
+    modal = modal.push(
         scrollable(container(body).width(Length::Fill).padding(iced::Padding {
             right: 14.0,
             ..iced::Padding::from(4)
@@ -42,12 +54,7 @@ pub(super) fn view(app: &App, compact: bool, height: f32) -> Element<'_, Message
         .style(p.scrollbar())
         .direction(crate::style::scroll_direction())
         .height(Length::Fill),
-    ]
-    .spacing(if compact && app.panel.settings() {
-        10
-    } else {
-        16
-    });
+    );
     if let Some(error) = &app.error {
         modal = modal.push(text(error).size(12).color(p.colors.danger));
     } else if let Some(note) = &app.notice {
@@ -59,14 +66,7 @@ pub(super) fn view(app: &App, compact: bool, height: f32) -> Element<'_, Message
             .push(actions);
     }
     let desired_height: f32 = match app.panel {
-        Panel::Settings => match &app.settings_draft {
-            Some(draft) if draft.values.organize && draft.customize => 730.0,
-            Some(draft) if draft.values.organize => 625.0,
-            _ => 490.0,
-        },
-        Panel::Access => 480.0,
-        Panel::Advanced => 500.0,
-        Panel::Appearance => 600.0,
+        Panel::Settings | Panel::Access | Panel::Advanced | Panel::Appearance => 625.0,
         Panel::Location => 325.0,
         Panel::Replace | Panel::Discard | Panel::Close => 226.0,
         Panel::Crop => 640.0,

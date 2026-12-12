@@ -72,14 +72,19 @@ impl OrganizedOutput {
     }
 
     pub fn check(&self) -> Result<()> {
+        self.existing_parent().map(drop)
+    }
+
+    /// Return the deepest verified directory without creating missing subfolders.
+    pub fn existing_parent(&self) -> Result<PathBuf> {
         self.check_parent(false)
     }
 
     pub(crate) fn prepare_parent(&self) -> Result<()> {
-        self.check_parent(true)
+        self.check_parent(true).map(drop)
     }
 
-    fn check_parent(&self, create: bool) -> Result<()> {
+    fn check_parent(&self, create: bool) -> Result<PathBuf> {
         if !self.root.is_dir() || !self.root.canonicalize().is_ok_and(|path| path == self.root) {
             return Err(EngineError::Invalid(
                 "The music library is unavailable. Reconnect it or choose another folder for this download.".into(),
@@ -99,7 +104,8 @@ impl OrganizedOutput {
             let metadata = match current.symlink_metadata() {
                 Err(error) if error.kind() == ErrorKind::NotFound => {
                     if !create {
-                        return Ok(());
+                        current.pop();
+                        return Ok(current);
                     }
                     match fs::create_dir(&current) {
                         Ok(()) => (),
@@ -112,12 +118,12 @@ impl OrganizedOutput {
             };
             if !metadata.is_dir() || metadata.file_type().is_symlink() {
                 return Err(EngineError::Invalid(format!(
-                    "Can’t save inside {}. Choose another music folder, change the rule, or use Save As…",
+                    "Can’t save inside {}. Choose another folder under Save to or change the library naming rule.",
                     current.display(),
                 )));
             }
         }
-        Ok(())
+        Ok(current)
     }
 }
 

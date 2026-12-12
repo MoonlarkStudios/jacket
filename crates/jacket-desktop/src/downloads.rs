@@ -105,9 +105,28 @@ impl Desktop {
             return Ok(existing);
         }
         let (path, organized) = match &destination {
-            DownloadDestination::Picked(path) => (path.as_path(), None),
+            DownloadDestination::Picked(path) => {
+                if path
+                    .parent()
+                    .is_some_and(|parent| !crate::can_write_directory(parent))
+                {
+                    return Err("Jacket can’t save in this folder. Reconnect the drive or choose another folder.".into());
+                }
+                (path.as_path(), None)
+            }
             DownloadDestination::Organized(output) => {
-                output.check().map_err(|error| error.to_string())?;
+                let parent = output
+                    .existing_parent()
+                    .map_err(|error| error.to_string())?;
+                if !crate::can_write_directory(&parent) {
+                    // A fully matched album finishes without publishing any files.
+                    let already_saved = output.album_stems().is_some()
+                        && audio_engine::preview_album_output(&plan, output)
+                            .is_ok_and(|preview| preview.kept() == plan.tracks.len());
+                    if !already_saved {
+                        return Err("Jacket can’t write to this library. Check folder permissions or choose another folder.".into());
+                    }
+                }
                 (output.path(), Some(output))
             }
         };
@@ -393,6 +412,39 @@ mod tests {
         service.remove_download(&next.recipe.job_id).unwrap();
         assert!(service.start_download(&next.recipe.job_id).is_err());
         assert_eq!(service.downloads().unwrap().len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unwritable_folders_do_not_retire_reviews_or_create_library_subfolders() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let root = tempfile::tempdir().unwrap();
+        if root.path().metadata().unwrap().uid() == 0 {
+            return; // A privileged process can write regardless of these mode bits.
+        }
+        let service = desktop(root.path());
+        let review = song("Locked");
+        assert!(service.save_review(review.draft()).unwrap());
+        let library = root.path().canonicalize().unwrap();
+        let locked = library.join("Artist");
+        fs::create_dir(&locked).unwrap();
+        // A write bit for the group does not give the owner write access.
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o575)).unwrap();
+        let organized = OrganizedOutput::new(library, locked.join("Album/Song")).unwrap();
+        for destination in [
+            DownloadDestination::Picked(locked.join("Song")),
+            DownloadDestination::Organized(organized),
+        ] {
+            let result = service.queue_download(
+                review.plan(AuthOptions::default()).unwrap(),
+                destination,
+                review.identity(),
+            );
+            assert!(result.is_err());
+            assert!(service.downloads().unwrap().is_empty());
+            assert!(service.read_review().unwrap().is_some());
+            assert!(!locked.join("Album").exists());
+        }
     }
 
     #[test]

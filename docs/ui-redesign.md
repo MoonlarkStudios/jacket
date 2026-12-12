@@ -47,8 +47,9 @@ export presentation. Modal actions remain outside the scrolling content.
 The review and preview share a **Save to** control. It shows the output path
 or explains when Jacket will ask for a location. **For this download** changes
 only the current review. The new destination appears before queueing. A one-time
-folder bypasses library matching and **Use default** restores it. The queue
-keeps the chosen destination through interruption and retry.
+folder bypasses library matching. The dialog shows the current destination and
+an option to return to the review’s original location. The queue keeps the
+chosen destination through interruption and retry.
 
 **Settings → Downloads** groups the ordinary location, optional music library
 and audio format in one draft. A new profile uses the system Downloads folder
@@ -56,9 +57,15 @@ when available. Existing libraries keep their rule and ask where to put ZIPs
 and playlist folders. The library example uses the first selected track's tags,
 falling back to a sample when no track is selected.
 
-Saving offers to apply changed defaults to the open review. **Cancel** discards
-the draft. **Appearance**, **Access** and **Advanced** contain theme, browser
-access and downloader controls. Changes in these sections take effect immediately.
+The tabs and action footer stay visible as the settings scroll. A download error
+stays in the footer across tabs, with **Review downloads** to return to the edit.
+**Cancel** discards the download draft. **Appearance**, **Access** and **Advanced**
+contain theme, browser access and downloader controls that take effect immediately.
+
+**Apply to this review** offers only the location, library or format changes in
+the latest save. **Dismiss** keeps the review’s choices across restarts. A format
+change leaves a one-time folder in place. If applying a new location would
+replace that folder, Jacket says so before the user applies the change.
 
 ## Appearance
 

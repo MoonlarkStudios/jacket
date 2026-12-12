@@ -40,6 +40,14 @@ impl App {
                 .is_some()
     }
 
+    pub fn selected_profile_active(&self) -> bool {
+        self.profile.as_ref().is_some_and(|profile| {
+            self.auth.browser.is_some()
+                && self.auth.browser == self.browser.browser()
+                && self.auth.browser_profile.as_deref() == Some(profile.id.as_str())
+        })
+    }
+
     pub fn can_preview(&self) -> bool {
         !self.busy()
             && (!self.catalog.visible || self.reviewing_catalog_album())
@@ -162,7 +170,7 @@ impl App {
                         self.appearance = boot.appearance;
                         self.appearance_valid = boot.appearance_valid;
                         self.defaults = boot.defaults;
-                        self.destination = self.defaults.clone().into();
+                        self.destination = Default::default();
                         self.folders = boot.folders;
                         match self.appearance.theme.resolve(self.theme.revision + 1) {
                             Ok(theme) => self.theme = theme,
@@ -334,7 +342,7 @@ impl App {
                 }
                 self.example = true;
                 self.catalog.visible = false;
-                self.destination = self.defaults.clone().into();
+                self.destination = Default::default();
                 self.review = Some(Review::new(example::album(), self.defaults.format.into()));
                 self.cover = None;
                 self.source_cover = None;
@@ -874,7 +882,7 @@ impl App {
                         browser_profile: Some(profile.id.clone()),
                         ..AuthOptions::default()
                     };
-                    self.notice = Some("Browser session connected.".into());
+                    self.notice = None;
                 }
             }
             Message::PublicAccess if !self.busy() => {
@@ -883,7 +891,7 @@ impl App {
                 self.profile = None;
                 self.notice = Some("Public access enabled.".into());
             }
-            Message::TestAccess if !self.busy() => {
+            Message::TestAccess if self.selected_profile_active() && !self.busy() => {
                 if let Some(desktop) = &self.desktop {
                     match SourceLink::parse(&self.url) {
                         Ok(link) => {

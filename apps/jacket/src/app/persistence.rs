@@ -1,10 +1,9 @@
-use super::destination::MusicFolder;
-use super::download_settings::{DefaultLocation, DownloadSettings};
+use super::download_settings::DownloadSettings;
 use super::state::Boot;
 use super::Message;
 use crate::settings::Appearance;
 use iced::Task;
-use jacket_core::ReviewDraft;
+use jacket_core::{DefaultLocation, MusicFolder, ReviewDraft};
 use jacket_desktop::Desktop;
 
 pub(super) fn background<T: Send + 'static>(
@@ -31,7 +30,9 @@ pub(super) fn persist_review(desktop: &Desktop, draft: ReviewDraft) -> Result<bo
     if desktop.save_review(draft.clone())? {
         return Ok(true);
     }
-    let stored=desktop.read_review()?.ok_or("This review has already been discarded or exported. Start a new review before saving edits.")?;
+    let stored = desktop.read_review()?.ok_or(
+        "This review has already been discarded or exported. Start a new review before saving edits.",
+    )?;
     if serde_json::to_vec(&stored).map_err(|error| error.to_string())?
         == serde_json::to_vec(&draft).map_err(|error| error.to_string())?
     {
@@ -97,7 +98,8 @@ pub(super) fn read_appearance(desktop: &Desktop) -> Result<Appearance, String> {
         "native-preferences.json",
         524288,
         "appearance preferences",
-    )?;
+    )?
+    .unwrap_or_default();
     appearance.theme.resolve(0)?;
     Ok(appearance)
 }
@@ -146,7 +148,7 @@ struct SavedMusicFolder {
 }
 
 pub(super) fn read_music_folder(desktop: &Desktop) -> Result<Option<MusicFolder>, String> {
-    let folder: Option<SavedMusicFolder> = read_preferences(
+    let folder = read_preferences::<Option<SavedMusicFolder>>(
         desktop,
         "music-folder.json",
         8192,
@@ -154,7 +156,8 @@ pub(super) fn read_music_folder(desktop: &Desktop) -> Result<Option<MusicFolder>
     )
     .map_err(|_| {
         "Jacket couldn’t read the saved library. Choose a location when queueing or update Settings."
-    })?;
+    })?
+    .flatten();
     if folder
         .as_ref()
         .is_some_and(|folder| !folder.root.is_absolute())
@@ -174,17 +177,17 @@ pub(super) fn read_music_folder(desktop: &Desktop) -> Result<Option<MusicFolder>
     }))
 }
 
-fn read_preferences<T: serde::de::DeserializeOwned + Default>(
+fn read_preferences<T: serde::de::DeserializeOwned>(
     desktop: &Desktop,
     name: &str,
     max_bytes: u64,
     label: &str,
-) -> Result<T, String> {
+) -> Result<Option<T>, String> {
     use std::io::Read;
     let path = desktop.data_root().join(name);
     let file = match std::fs::File::open(&path) {
         Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(T::default()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.to_string()),
     };
     let mut bytes = Vec::new();
@@ -194,7 +197,9 @@ fn read_preferences<T: serde::de::DeserializeOwned + Default>(
     if bytes.len() as u64 > max_bytes {
         return Err(format!("Jacket’s {label} are too large."));
     }
-    serde_json::from_slice(&bytes).map_err(|_| format!("Jacket’s {label} could not be read."))
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|_| format!("Jacket’s {label} could not be read."))
 }
 
 pub(super) fn write_appearance(desktop: &Desktop, prefs: &Appearance) -> Result<(), String> {

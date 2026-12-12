@@ -1,21 +1,11 @@
 //! Defaults belong to the application. Each review keeps its own routing snapshot.
-use super::destination::MusicFolder;
 use super::destination_dialog::{self, Selection};
 use super::{focus, persistence, App, Message, Panel};
 use crate::settings::{FormatChoice, FormatPreference};
 use iced::{widget::operation, Task};
-use jacket_core::PathRule;
+use jacket_core::{DefaultLocation, MusicFolder, PathRule, ReviewLocation};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum DefaultLocation {
-    #[default]
-    Downloads,
-    Ask,
-    Folder(PathBuf),
-}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,15 +17,23 @@ pub struct DownloadSettings {
 }
 
 impl DownloadSettings {
-    pub(super) fn validate(&self) -> Result<(), String> {
-        if matches!(&self.location, DefaultLocation::Folder(path) if !path.is_absolute())
-            || self
-                .library
-                .as_ref()
-                .is_some_and(|folder| !folder.root.is_absolute())
-        {
-            return Err("Choose an absolute folder path.".into());
+    pub(super) fn active_library(&self) -> Option<&MusicFolder> {
+        self.library.as_ref().filter(|_| self.organize)
+    }
+
+    pub(super) fn review_location(&self) -> ReviewLocation {
+        ReviewLocation {
+            location: self.location.clone(),
+            library: self.active_library().cloned(),
         }
+    }
+
+    pub(super) fn validate(&self) -> Result<(), String> {
+        ReviewLocation {
+            location: self.location.clone(),
+            library: self.library.clone(),
+        }
+        .validate()?;
         if self.organize && self.library.is_none() {
             return Err("Choose a library folder first.".into());
         }
@@ -61,36 +59,36 @@ impl DownloadSettings {
 fn check_folder(path: &Path) -> Result<PathBuf, String> {
     path.canonicalize()
         .ok()
-        .filter(|path| {
-            path.to_str().is_some()
-                && path
-                    .metadata()
-                    .is_ok_and(|info| info.is_dir() && !info.permissions().readonly())
-        })
-        .ok_or_else(|| "Jacket couldn’t open that folder. Choose an available folder.".into())
+        .filter(|path| path.to_str().is_some() && jacket_desktop::can_write_directory(path))
+        .ok_or_else(|| "Jacket can’t save in that folder. Choose a writable folder.".into())
 }
 
 /// Only offer the changes in the latest save. Earlier dismissals stay dismissed.
 #[derive(Clone, Copy)]
 pub struct DefaultChanges {
     pub location: bool,
+    pub library: bool,
     pub format: bool,
 }
 
 #[derive(Clone, Default)]
 pub struct ReviewDestination {
-    pub settings: DownloadSettings,
     pub once: Option<PathBuf>,
     pub offer_defaults: Option<DefaultChanges>,
     pub queue_error: Option<String>,
 }
 
-impl From<DownloadSettings> for ReviewDestination {
-    fn from(settings: DownloadSettings) -> Self {
+impl DefaultChanges {
+    fn between(old: &DownloadSettings, new: &DownloadSettings) -> Self {
         Self {
-            settings,
-            ..Self::default()
+            location: new.location != old.location,
+            library: new.active_library() != old.active_library(),
+            format: new.format != old.format,
         }
+    }
+
+    fn any(self) -> bool {
+        self.location || self.library || self.format
     }
 }
 
@@ -176,7 +174,13 @@ impl App {
             Panel::Advanced => "tab-advanced",
             _ => "tab-downloads",
         };
-        operation::focus(id).chain(focus::reveal())
+        Task::batch([
+            operation::focus(id),
+            operation::scroll_to(
+                "panel-body",
+                iced::widget::scrollable::AbsoluteOffset { x: 0.0, y: 0.0 },
+            ),
+        ])
     }
 
     pub fn settings_changed(&self) -> bool {
@@ -185,30 +189,46 @@ impl App {
             .is_some_and(|draft| draft.settings(&self.defaults).as_ref() != Ok(&self.defaults))
     }
 
+    /// A library change cannot redirect a ZIP. Likewise an ordinary location
+    /// change leaves organized output and any explicit override of it alone.
+    pub fn changes_output(&self, changes: DefaultChanges) -> bool {
+        (changes.library && self.can_organize())
+            || (changes.location && self.review_library().is_none())
+    }
+
     fn apply_defaults(&mut self) -> Task<Message> {
         let Some(changes) = self.destination.offer_defaults.take() else {
             return Task::none();
         };
-        if changes.location {
+        let replace_folder = self.changes_output(changes);
+        let Some(review) = &mut self.review else {
+            return Task::none();
+        };
+        if let Err(error) = review.changed() {
+            self.error = Some(error);
+            return Task::none();
+        }
+        if changes.location || changes.library {
+            let saved = review
+                .preferences
+                .destination
+                .get_or_insert_with(|| self.defaults.review_location());
+            if changes.location {
+                saved.location = self.defaults.location.clone();
+            }
+            if changes.library {
+                saved.library = self.defaults.active_library().cloned();
+            }
+        }
+        if changes.format {
+            review.preferences.format = self.defaults.format.into();
+        }
+        if replace_folder {
             self.destination.once = None;
             self.destination.queue_error = None;
-            self.destination.settings.location = self.defaults.location.clone();
-            self.destination.settings.organize = self.defaults.organize;
-            self.destination.settings.library = self.defaults.library.clone();
-            self.invalidate_album_scan();
         }
-        let focus = operation::focus("review-location");
-        if changes.format {
-            self.destination.settings.format = self.defaults.format;
-            let format = self.defaults.format.into();
-            return self
-                .change_review(|review| {
-                    review.preferences.format = format;
-                    review.changed()
-                })
-                .chain(focus);
-        }
-        focus
+        self.invalidate_album_scan();
+        self.autosave().chain(operation::focus("review-location"))
     }
 
     pub(super) fn close_location(&mut self) -> Task<Message> {
@@ -222,7 +242,15 @@ impl App {
 
     fn set_once(&mut self, folder: Option<PathBuf>) -> Task<Message> {
         self.destination.once = folder;
-        self.destination.offer_defaults = None;
+        // Picking a folder settles the location question, but the user can
+        // still apply a separately saved audio format.
+        if let Some(changes) = &mut self.destination.offer_defaults {
+            changes.location = false;
+            changes.library = false;
+            if !changes.format {
+                self.destination.offer_defaults = None;
+            }
+        }
         self.destination.queue_error = None;
         self.invalidate_album_scan();
         self.error = None;
@@ -277,6 +305,26 @@ impl App {
                 return self.open_settings(Panel::Settings);
             }
         };
+        let changes = DefaultChanges::between(&self.defaults, &values);
+        // Legacy reviews have no location snapshot. Capture their previous
+        // destination before writing new defaults so a restart cannot apply them.
+        let mut snapshot = None;
+        if let Some(review) = self
+            .review
+            .as_mut()
+            .filter(|_| changes.location || changes.library)
+        {
+            if review.preferences.destination.is_none() {
+                if let Err(error) = review.changed() {
+                    draft.error = Some(error);
+                    return Task::none();
+                }
+                review.preferences.destination = Some(self.defaults.review_location());
+            }
+            if !self.example {
+                snapshot = Some(review.draft());
+            }
+        }
         if self.example {
             return self.settings_saved(Ok(values));
         }
@@ -289,6 +337,9 @@ impl App {
         persistence::background(
             move || {
                 values.check_changes(&previous)?;
+                if let Some(snapshot) = snapshot {
+                    persistence::persist_review(&desktop, snapshot)?;
+                }
                 persistence::write_download_settings(&desktop, &values)?;
                 Ok(values)
             },
@@ -301,16 +352,17 @@ impl App {
         self.notice = None;
         match result {
             Ok(settings) => {
-                let changes = DefaultChanges {
-                    location: settings.location != self.defaults.location
-                        || settings.organize != self.defaults.organize
-                        || (settings.organize && settings.library != self.defaults.library),
-                    format: settings.format != self.defaults.format,
-                };
+                let mut changes = DefaultChanges::between(&self.defaults, &settings);
+                if let Some(review) = &self.review {
+                    if let Some(saved) = &review.preferences.destination {
+                        changes.location &= settings.location != saved.location;
+                        changes.library &= settings.active_library() != saved.library.as_ref();
+                    }
+                    changes.format &= review.preferences.format != settings.format.into();
+                }
                 self.defaults = settings;
-                self.destination.offer_defaults = (self.review.is_some()
-                    && (changes.location || changes.format))
-                    .then_some(changes);
+                self.destination.offer_defaults =
+                    (self.review.is_some() && changes.any()).then_some(changes);
                 if self.close_after_job {
                     return self.close();
                 }

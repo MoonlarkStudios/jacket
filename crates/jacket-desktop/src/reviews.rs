@@ -11,7 +11,6 @@ use std::{
 const SCHEMA_VERSION: u32 = 1;
 const RECORD: &str = "review.json";
 const MAX_RECORD_BYTES: usize = 16 * 1024 * 1024;
-const MAX_TRACKS: usize = 10_000;
 const MAX_JS_INTEGER: u64 = 9_007_199_254_740_991;
 
 pub use jacket_core::{CompletionIdentity, Preferences, ReviewDraft};
@@ -165,25 +164,7 @@ fn validate_identity(session_id: &str, revision: u64) -> Result<(), String> {
 }
 
 fn validate(draft: &ReviewDraft) -> Result<(), String> {
-    validate_identity(&draft.session_id, draft.revision)?;
-    if draft.schema_version != SCHEMA_VERSION {
-        return Err("This saved review needs a newer version of Jacket.".into());
-    }
-    let inspection = &draft.inspection;
-    audio_engine::source::validate_source_url(&draft.url).map_err(|error| error.to_string())?;
-    audio_engine::source::validate_source_url(&inspection.source_url)
-        .map_err(|error| error.to_string())?;
-    if inspection.tracks.is_empty() || inspection.tracks.len() > MAX_TRACKS {
-        return Err("The saved review has an unsupported number of tracks.".into());
-    }
-    let mut indices = HashSet::new();
-    if draft
-        .selected
-        .iter()
-        .any(|index| *index >= inspection.tracks.len() || !indices.insert(*index))
-    {
-        return Err("Invalid saved track selection.".into());
-    }
+    draft.validate()?;
     let prefs = &draft.preferences;
     if prefs
         .shared_artwork_asset
@@ -198,27 +179,6 @@ fn validate(draft: &ReviewDraft) -> Result<(), String> {
         .is_some_and(|url| !audio_engine::source::valid_artwork_url(url))
     {
         return Err("Invalid saved artwork source.".into());
-    }
-    if [
-        &inspection.title,
-        &prefs.title,
-        &prefs.album_title,
-        &prefs.album_artist,
-    ]
-    .iter()
-    .any(|value| value.len() > 16_384)
-    {
-        return Err("A saved review field is too long.".into());
-    }
-    for track in &inspection.tracks {
-        audio_engine::source::validate_source_url(&track.source_url)
-            .map_err(|error| error.to_string())?;
-        if track
-            .duration
-            .is_some_and(|duration| !duration.is_finite() || duration < 0.0)
-        {
-            return Err("Invalid saved track duration.".into());
-        }
     }
     Ok(())
 }
@@ -368,6 +328,7 @@ mod tests {
                 shared_artwork: None,
                 shared_artwork_asset: None,
                 output_kind: audio_engine::OutputKind::Folder,
+                destination: None,
             },
         }
     }

@@ -1021,7 +1021,7 @@ fn save_organized_album(
         }
         if added == 0 {
             return Err(EngineError::Invalid(
-                "The saved album files changed. Choose Save As… to save a complete copy.".into(),
+                "The saved album files changed. Choose another folder under Save to for a complete copy.".into(),
             ));
         }
     }

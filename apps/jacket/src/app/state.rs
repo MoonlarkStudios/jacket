@@ -1,5 +1,4 @@
 use super::catalog::{Catalog as AlbumCatalog, CatalogAction};
-use super::destination::MusicFolder;
 use super::download_settings::{
     DownloadSettings, ReviewDestination, SettingsAction, SettingsDraft,
 };
@@ -12,6 +11,7 @@ use crate::settings::{
 };
 use audio_engine::{AuthOptions, ExportPlan, ExportPreview, ProgressEvent};
 use iced::window;
+use jacket_core::MusicFolder;
 use jacket_core::{CompletionIdentity, Review, SourceIntent};
 use jacket_desktop::artwork_assets::Asset;
 use jacket_desktop::browser_sessions::Catalog;

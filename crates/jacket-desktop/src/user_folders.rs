@@ -26,8 +26,37 @@ fn available_directory(path: &Path, home: &Path) -> Option<PathBuf> {
     if !path.is_absolute() || path == home || path.to_str().is_none() {
         return None;
     }
-    let metadata = path.metadata().ok()?;
-    (metadata.is_dir() && !metadata.permissions().readonly()).then(|| path.to_owned())
+    can_write_directory(path).then(|| path.to_owned())
+}
+
+/// Check the current process's access without writing to a user's library.
+/// Run off the UI thread. Publication still handles changes after this check.
+pub fn can_write_directory(path: &Path) -> bool {
+    if !path.is_dir() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
+            return false;
+        };
+        // SAFETY: path is NUL-terminated and remains alive for the call.
+        let result = unsafe {
+            libc::faccessat(
+                libc::AT_FDCWD,
+                path.as_ptr(),
+                libc::W_OK | libc::X_OK,
+                libc::AT_EACCESS,
+            )
+        };
+        result == 0
+    }
+    #[cfg(not(unix))]
+    {
+        tempfile::tempfile_in(path).is_ok()
+    }
 }
 
 #[cfg(test)]

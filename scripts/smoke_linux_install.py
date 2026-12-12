@@ -332,9 +332,15 @@ def smoke(evidence):
             wait_for('saved music folder', lambda: settings.exists() and
                      json.loads(settings.read_text())['library']['root'] == str(selected))
             assert json.loads(config.read_text())['root'] == str(original)
+
+            def review_library():
+                preferences = json.loads(review.read_text())['draft']['preferences']
+                return preferences['destination']['library']['root']
+
+            assert review_library() == str(original)
             time.sleep(0.5)
             key(jacket, 'Return')  # Apply to this review.
-            time.sleep(0.4)
+            wait_for('review library update', lambda: review_library() == str(selected))
             key(jacket, 'ctrl+shift+s')
             key(window('Save audio file', app), 'Escape')
             time.sleep(0.6)

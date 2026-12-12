@@ -168,7 +168,7 @@ fn theme_card(app: &App, preset: Preset) -> Element<'_, Message> {
     )
 }
 
-pub fn settings(app: &App) -> Element<'_, Message> {
+pub fn tabs(app: &App) -> Element<'_, Message> {
     let p = app.presentation();
     let sections = [
         ("tab-downloads", "Downloads", Panel::Settings),
@@ -189,35 +189,43 @@ pub fn settings(app: &App) -> Element<'_, Message> {
     }))
     .spacing(6);
 
-    let body = match app.panel {
+    container(tabs).padding([2, 4]).into()
+}
+
+pub fn settings(app: &App) -> Element<'_, Message> {
+    match app.panel {
         Panel::Appearance => appearance(app),
         Panel::Access => access(app),
         Panel::Advanced => advanced(app),
         _ => super::destination::settings(app),
-    };
-    column![tabs, rule::horizontal(1).style(p.line()), body]
-        .spacing(10)
-        .into()
+    }
 }
 
 pub fn actions(app: &App) -> Element<'_, Message> {
     let p = app.presentation();
-    let changed = app.settings_changed();
-    let draft = app.settings_draft.as_ref();
-    let error = draft.and_then(|d| d.error.as_ref());
-    let hint = if let Some(error) = error {
-        text(error).color(p.colors.danger)
-    } else if changed && app.panel != Panel::Settings {
-        text("Save or cancel download defaults. Changes here apply immediately.")
-            .color(p.colors.text_muted)
-    } else if app.panel == Panel::Settings {
-        text("Download defaults apply to new reviews.").color(p.colors.text_muted)
-    } else {
-        text("Changes here take effect immediately.").color(p.colors.text_muted)
+    let Some(draft) = &app.settings_draft else {
+        return space().into();
     };
-    let mut actions = row![hint.size(12).width(Length::Fill)]
-        .spacing(8)
-        .align_y(Alignment::Center);
+    let pending = draft.settings(&app.defaults);
+    let changed = pending.as_ref() != Ok(&app.defaults);
+    let other_section = app.panel != Panel::Settings;
+    let error = draft.error.as_ref().or_else(|| pending.as_ref().err());
+    let hint = if let Some(error) = error {
+        text(error.clone()).color(p.colors.danger)
+    } else if changed && other_section {
+        text("Only download defaults are pending. Changes here apply immediately.")
+            .color(p.colors.text_muted)
+    } else if other_section {
+        text("Changes here take effect immediately.").color(p.colors.text_muted)
+    } else {
+        text("Download defaults apply to new reviews.").color(p.colors.text_muted)
+    };
+    let mut actions = row![hint
+        .size(12)
+        .wrapping(text::Wrapping::WordOrGlyph)
+        .width(Length::Fill)]
+    .spacing(8)
+    .align_y(Alignment::Center);
     if changed {
         actions = actions.push(components::action(
             p,
@@ -227,17 +235,30 @@ pub fn actions(app: &App) -> Element<'_, Message> {
             Emphasis::Secondary,
         ));
     }
-    let ready = !app.busy() && draft.is_some_and(|d| d.settings(&app.defaults).is_ok());
+    let (label, message) = if !changed {
+        ("Done", (!app.dialog_open).then_some(Message::ClosePanel))
+    } else if other_section && error.is_some() {
+        (
+            "Review downloads",
+            (!app.dialog_open).then_some(Message::OpenPanel(Panel::Settings)),
+        )
+    } else {
+        let ready = !app.busy() && pending.is_ok();
+        (
+            if other_section {
+                "Save downloads"
+            } else {
+                "Save changes"
+            },
+            ready.then_some(Message::Settings(SettingsAction::Save)),
+        )
+    };
     actions
         .push(components::action(
             p,
             "modal-apply",
-            if changed { "Save changes" } else { "Done" },
-            if changed {
-                ready.then_some(Message::Settings(SettingsAction::Save))
-            } else {
-                (!app.dialog_open).then_some(Message::ClosePanel)
-            },
+            label,
+            message,
             Emphasis::Primary,
         ))
         .into()
@@ -246,6 +267,7 @@ pub fn actions(app: &App) -> Element<'_, Message> {
 fn access(app: &App) -> Element<'_, Message> {
     let presentation = app.presentation();
     let enabled = !app.busy() && !app.example;
+    let active = app.selected_profile_active();
     let browsers = BrowserChoice::ALL
         .iter()
         .copied()
@@ -253,8 +275,10 @@ fn access(app: &App) -> Element<'_, Message> {
         .collect::<Vec<_>>();
     let mut body = column![
         section_title("Browser access"),
-        text(if app.auth.browser.is_some() {
-            "Browser session connected"
+        text(if active {
+            "This profile is connected."
+        } else if app.auth.browser.is_some() {
+            "Your previous profile is still connected. Choose Use profile to switch."
         } else {
             "Connect a signed-in profile for links that require your account."
         })
@@ -290,7 +314,7 @@ fn access(app: &App) -> Element<'_, Message> {
                 presentation,
                 "use-profile",
                 "Use profile",
-                (enabled && app.profile.is_some()).then_some(Message::UseSession),
+                (enabled && !active && app.profile.is_some()).then_some(Message::UseSession),
                 Emphasis::Primary
             ),
             components::action(
@@ -302,7 +326,7 @@ fn access(app: &App) -> Element<'_, Message> {
             ),
         ]
         .spacing(8);
-        if app.auth.browser.is_some() && SourceLink::parse(&app.url).is_ok() {
+        if active && SourceLink::parse(&app.url).is_ok() {
             actions = actions.push(components::action(
                 presentation,
                 "test-access",
