@@ -251,12 +251,10 @@ impl App {
         self.notice = None;
         match result {
             Ok(item) => {
-                let destination = if item.recipe.uses_music_folder() {
-                    " · Music folder"
-                } else {
-                    ""
-                };
-                let label = format!("Queued {}{destination}", item.recipe.plan.title);
+                let label = format!(
+                    "Queued {} · {}",
+                    item.recipe.plan.title, item.recipe.output_path
+                );
                 self.downloads.notice = Some((label, Instant::now() + Duration::from_secs(8)));
                 self.downloads.insert(*item);
                 if self
@@ -278,7 +276,10 @@ impl App {
                     return self.update_catalog(CatalogAction::Browse);
                 }
             }
-            Err(error) => self.error = Some(format!("Couldn’t queue your download. {error}")),
+            Err(error) => {
+                self.destination.queue_error =
+                    Some(format!("Couldn’t queue your download. {error}"));
+            }
         }
         if self.close_after_job {
             self.close()

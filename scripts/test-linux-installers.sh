@@ -101,6 +101,7 @@ test ! -e /usr/libexec/jacket/resources/audio-tools/bin/ffmpeg
 test ! -e /usr/libexec/jacket/resources/catalog-tools/bin/youtube-music
 test ! -e /usr/share/applications/com.moonlark.audio-dl.desktop
 test -s "$data/music-folder.json"
+test -s "$data/download-settings.json"
 test -s "$data/review-library/draft/review.json"
 test -s "$home/smoke/music/The Paper Trails/Room to breathe/First light.mp3"
 
@@ -116,7 +117,7 @@ if [[ ${#baselines[@]} -gt 0 ]]; then
   fi
   previous=$(installed_version)
   verify_version_order "$previous" "$expected_version"
-  sha256sum "$data/music-folder.json" "$data/review-library/draft/review.json" > "$evidence/profile.sha256"
+  sha256sum "$data/music-folder.json" "$data/download-settings.json" "$data/review-library/draft/review.json" > "$evidence/profile.sha256"
   install_candidate "$package"
   test "$(installed_version)" = "$expected_version"
   test "$(jacket --version)" = "Jacket $version"

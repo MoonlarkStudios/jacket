@@ -72,21 +72,20 @@ The older native `dark` preference migrates to the corresponding Dark or Light
 preset. New settings default to Dark. See [themes](themes.md) and the
 [UI redesign record](ui-redesign.md).
 
-`mise run qualify:ui` defines 174 views across the three presets, including 60
-album and 30 playlist views with track editing, shared tags and track order.
-It also covers 30 song views, six long-metadata song reviews, 18 organized save
-views, 12 completion views, 12 lookup views and six normal-size welcome or
-10,000-occurrence list views. Album, song, playlist and long-metadata cases
-use both window sizes. Outputs go under `target/native-snapshots`. A graphical session or
+`mise run qualify:ui` covers the three presets, including catalog, queue,
+album, playlist, song, long-metadata, editing and crop views. It exercises the
+four settings sections, one-time location choices, ordinary and organized
+reviews, previews, completion and lookup at both window sizes. Welcome and
+10,000-occurrence list views use the normal window size. Outputs go under `target/native-snapshots`. A graphical session or
 an explicitly configured virtual display is required. Inspect the rendered
 images; a written PNG alone does not establish layout or accessibility acceptance.
 
 For one capture, use `mise run snapshot`. The binary accepts
 `--screenshot /absolute/path.png`,
-`--panel preview|settings|appearance|options|editor|bulk|crop|shared-tags|track-order`, `--compact`,
+`--panel preview|settings|appearance|access|advanced|location|options|editor|bulk|crop|shared-tags|track-order`, `--compact`,
 `--light` and `--mocha`. `--dark` is also accepted for an explicit Dark preset.
 `--song`, `--playlist`, `--empty` and `--stress` provide isolated scenario fixtures.
-Combine `--song --long` to inspect long title, artist and album metadata.
+Use `--organized` for a sample library. Combine `--song --long` to inspect long title, artist and album metadata.
 `mise run example` or `--example` opens fictional content explicitly; the ordinary
 app does not expose a sample album link.
 `--theme-file /absolute/path.toml` applies a custom theme only in the isolated
@@ -100,7 +99,8 @@ slider and exact numeric bounds. The native app uses the platform menus supplied
 by winit. On macOS, Quit is routed through the same save-and-cancel close pipeline as closing the window.
 App-specific menu commands remain future work.
 
-Shortcuts are Ctrl/Cmd+L (source), Ctrl/Cmd+S (preview), Ctrl/Cmd+, (settings), and
+Shortcuts include Ctrl/Cmd+L (source), Ctrl/Cmd+S (queue review or apply edits),
+Ctrl/Cmd+Shift+S (choose destination and queue), Ctrl/Cmd+, (settings) and
 Escape (close panel or cancel work). Ctrl/Cmd+Q and Ctrl/Cmd+W use the protected
 close pipeline. Single-instance ownership is native; verify
 second-launch and focus behavior on each target platform. A second native launch

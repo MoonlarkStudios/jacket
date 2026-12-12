@@ -101,8 +101,10 @@ impl App {
                 .resolve(1)
                 .expect("startup themes have already been validated"),
             appearance,
-            music_folder: None,
-            music_folder_editor: None,
+            defaults: Default::default(),
+            folders: Default::default(),
+            destination: Default::default(),
+            settings_draft: None,
             display_scale: 1.0,
             owned_rasters: std::collections::BTreeMap::new(),
             raster_loading: std::collections::BTreeSet::new(),
@@ -150,8 +152,11 @@ impl App {
             _example_cover_file: None,
         };
         if isolated {
+            app.folders.downloads = Some("/Downloads".into());
+            app.folders.music = Some("/Music".into());
             if args.iter().any(|arg| arg == "--organized") {
-                app.music_folder = Some(super::destination::MusicFolder {
+                app.defaults.organize = true;
+                app.defaults.library = Some(super::destination::MusicFolder {
                     root: if cfg!(windows) {
                         "C:\\Music".into()
                     } else {
@@ -160,6 +165,7 @@ impl App {
                     rule: jacket_core::PathRule::default(),
                 });
             }
+            app.destination = app.defaults.clone().into();
             let mut inspection = example::album();
             if args.iter().any(|arg| arg == "--song") {
                 inspection.tracks.truncate(1);
@@ -220,10 +226,6 @@ impl App {
                     Some("catalog-album-review") => {
                         app.catalog_snapshot("catalog-album");
                         let _ = app.update(super::Message::Catalog(super::CatalogAction::Review));
-                        app.music_folder = Some(super::destination::MusicFolder {
-                            root: "Music".into(),
-                            rule: Default::default(),
-                        });
                     }
                     Some(scenario @ ("catalog-downloads" | "catalog-downloads-page")) => {
                         app.catalog_snapshot("catalog-results");
@@ -233,13 +235,23 @@ impl App {
                             super::DownloadSurface::Page
                         });
                     }
-                    Some("settings") => app.panel = Panel::Settings,
-                    Some("appearance") => app.panel = Panel::Appearance,
+                    Some("settings" | "music-folder") => {
+                        let _ = app.open_settings(Panel::Settings);
+                    }
+                    Some("appearance") => {
+                        let _ = app.open_settings(Panel::Appearance);
+                    }
+                    Some("access") => {
+                        let _ = app.open_settings(Panel::Access);
+                    }
+                    Some("advanced") => {
+                        let _ = app.open_settings(Panel::Advanced);
+                    }
+                    Some("location") => {
+                        app.panel = Panel::Location;
+                    }
                     Some("options") => app.panel = Panel::Options,
                     Some("cover") => app.panel = Panel::Cover,
-                    Some("music-folder") => {
-                        let _ = app.open_music_folder(false);
-                    }
                     Some("preview") => {
                         let _ = app.prepare_preview();
                     }

@@ -106,7 +106,10 @@ impl Desktop {
         }
         let (path, organized) = match &destination {
             DownloadDestination::Picked(path) => (path.as_path(), None),
-            DownloadDestination::Organized(output) => (output.path(), Some(output)),
+            DownloadDestination::Organized(output) => {
+                output.check().map_err(|error| error.to_string())?;
+                (output.path(), Some(output))
+            }
         };
         let mut recipe = Self::export_recipe(plan, path, organized, Some(identity.clone()))?;
         let root = self.downloads_root();
@@ -390,6 +393,32 @@ mod tests {
         service.remove_download(&next.recipe.job_id).unwrap();
         assert!(service.start_download(&next.recipe.job_id).is_err());
         assert_eq!(service.downloads().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn missing_destinations_leave_the_draft_and_queue_untouched() {
+        let root = tempfile::tempdir().unwrap();
+        let service = desktop(root.path());
+        let review = song("Missing drive");
+        assert!(service.save_review(review.draft()).unwrap());
+        let missing = root.path().join("missing");
+        let file = missing.join("Song");
+        let organized = OrganizedOutput::new(missing.clone(), file.clone()).unwrap();
+        for destination in [
+            DownloadDestination::Picked(file),
+            DownloadDestination::Organized(organized),
+        ] {
+            assert!(service
+                .queue_download(
+                    review.plan(AuthOptions::default()).unwrap(),
+                    destination,
+                    review.identity(),
+                )
+                .is_err());
+            assert!(service.downloads().unwrap().is_empty());
+            assert!(service.read_review().unwrap().is_some());
+            assert!(!missing.exists());
+        }
     }
 
     #[test]

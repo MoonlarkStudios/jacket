@@ -43,7 +43,11 @@ pub(super) fn view(app: &App, compact: bool, height: f32) -> Element<'_, Message
         .direction(crate::style::scroll_direction())
         .height(Length::Fill),
     ]
-    .spacing(16);
+    .spacing(if compact && app.panel.settings() {
+        10
+    } else {
+        16
+    });
     if let Some(error) = &app.error {
         modal = modal.push(text(error).size(12).color(p.colors.danger));
     } else if let Some(note) = &app.notice {
@@ -55,29 +59,23 @@ pub(super) fn view(app: &App, compact: bool, height: f32) -> Element<'_, Message
             .push(actions);
     }
     let desired_height: f32 = match app.panel {
-        Panel::Appearance => {
-            if matches!(app.appearance.theme, crate::theme::Selection::Custom { .. }) {
-                540.0
-            } else {
-                450.0
-            }
-        }
+        Panel::Settings => match &app.settings_draft {
+            Some(draft) if draft.values.organize && draft.customize => 730.0,
+            Some(draft) if draft.values.organize => 625.0,
+            _ => 490.0,
+        },
+        Panel::Access => 480.0,
+        Panel::Advanced => 500.0,
+        Panel::Appearance => 600.0,
+        Panel::Location => 325.0,
         Panel::Replace | Panel::Discard | Panel::Close => 226.0,
         Panel::Crop => 640.0,
         Panel::Cover => 470.0,
         Panel::Editor if matches!(editor, Some(Kind::OutputName | Kind::PlaylistName)) => 320.0,
-        Panel::MusicFolder
-            if app
-                .music_folder_editor
-                .as_ref()
-                .is_some_and(|editor| !editor.customize) =>
-        {
-            390.0
-        }
-        Panel::Options | Panel::MusicFolder => 530.0,
+        Panel::Options => 530.0,
         _ => 780.0,
     };
-    let margin = if compact { 16.0 } else { 28.0 };
+    let margin = if compact { 12.0 } else { 28.0 };
     let modal = container(modal)
         .padding(if compact { 18 } else { 24 })
         .width(Length::Fill)
@@ -100,9 +98,10 @@ fn panel_content(app: &App, compact: bool) -> (&'static str, Element<'_, Message
     let explanation =
         |description: &'static str| text(description).size(14).color(p.colors.text_muted).into();
     match app.panel {
-        Panel::Appearance => ("Appearance", preferences::appearance(app)),
-        Panel::Settings => ("Settings", preferences::settings(app)),
-        Panel::MusicFolder => ("Music folder", destination::editor(app)),
+        Panel::Appearance | Panel::Settings | Panel::Access | Panel::Advanced => {
+            ("Settings", preferences::settings(app))
+        }
+        Panel::Location => ("For this download", destination::location(app)),
         Panel::Options => ("Export options", options::view(app)),
         Panel::Preview => ("Preview export", preview::view(app, compact)),
         Panel::Cover => ("Edit cover", super::cover_controls::view(app)),
@@ -154,8 +153,11 @@ fn panel_content(app: &App, compact: bool) -> (&'static str, Element<'_, Message
 }
 
 fn actions(app: &App) -> Option<Element<'_, Message>> {
-    if app.panel == Panel::MusicFolder {
-        return Some(destination::editor_actions(app));
+    if app.panel.settings() {
+        return Some(preferences::actions(app));
+    }
+    if app.panel == Panel::Location {
+        return Some(destination::location_actions(app));
     }
     if app.panel == Panel::Preview {
         return Some(destination::save_bar(app, true));
@@ -180,9 +182,7 @@ fn actions(app: &App) -> Option<Element<'_, Message>> {
         Panel::Close => ("Cancel and close", Message::ConfirmClose, true),
         Panel::Options => ("Preview files", Message::Preview, app.can_preview()),
         Panel::Cover => ("Done", Message::ClosePanel, !app.busy()),
-        Panel::Settings | Panel::Appearance | Panel::SourceNotes => {
-            ("Done", Message::ClosePanel, true)
-        }
+        Panel::SourceNotes => ("Done", Message::ClosePanel, true),
         _ => return None,
     };
     let back = match app.panel {
@@ -190,10 +190,7 @@ fn actions(app: &App) -> Option<Element<'_, Message>> {
         Panel::Replace | Panel::Discard | Panel::Close => "Keep working",
         _ => "Cancel",
     };
-    let back: Element<'_, Message> = if matches!(
-        app.panel,
-        Panel::Cover | Panel::Settings | Panel::Appearance | Panel::SourceNotes
-    ) {
+    let back: Element<'_, Message> = if matches!(app.panel, Panel::Cover | Panel::SourceNotes) {
         space().into()
     } else {
         components::action(

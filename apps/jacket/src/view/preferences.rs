@@ -1,6 +1,6 @@
 use super::components::{self, Emphasis};
-use super::{focus_button, options};
-use crate::app::{App, Message};
+use super::focus_button;
+use crate::app::{App, Message, Panel, SettingsAction};
 use crate::settings::BrowserChoice;
 use crate::style;
 use crate::theme::{Colors, Preset, Selection};
@@ -11,9 +11,12 @@ use jacket_desktop::downloader_updates::Mode;
 
 pub fn appearance(app: &App) -> Element<'_, Message> {
     let presentation = app.presentation();
-    let mut body = column![row(Preset::ALL.map(|preset| theme_card(app, preset)))
-        .spacing(12)
-        .width(Length::Fill)]
+    let mut body = column![
+        section_title(&app.appearance.theme.label()),
+        row(Preset::ALL.map(|preset| theme_card(app, preset)))
+            .spacing(12)
+            .width(Length::Fill)
+    ]
     .spacing(20)
     .width(Length::Fill);
 
@@ -166,24 +169,89 @@ fn theme_card(app: &App, preset: Preset) -> Element<'_, Message> {
 }
 
 pub fn settings(app: &App) -> Element<'_, Message> {
+    let p = app.presentation();
+    let sections = [
+        ("tab-downloads", "Downloads", Panel::Settings),
+        ("tab-appearance", "Appearance", Panel::Appearance),
+        ("tab-access", "Access", Panel::Access),
+        ("tab-advanced", "Advanced", Panel::Advanced),
+    ];
+    let tabs = row(sections.into_iter().map(|(id, label, panel)| {
+        focus_button::wrap(
+            id,
+            button(text(label).size(13).width(Length::Fill).center())
+                .padding([8, 4])
+                .width(Length::Fill)
+                .style(p.choice(app.panel == panel)),
+            (!app.dialog_open).then_some(Message::OpenPanel(panel)),
+            p.colors.accent,
+        )
+    }))
+    .spacing(6);
+
+    let body = match app.panel {
+        Panel::Appearance => appearance(app),
+        Panel::Access => access(app),
+        Panel::Advanced => advanced(app),
+        _ => super::destination::settings(app),
+    };
+    column![tabs, rule::horizontal(1).style(p.line()), body]
+        .spacing(10)
+        .into()
+}
+
+pub fn actions(app: &App) -> Element<'_, Message> {
+    let p = app.presentation();
+    let changed = app.settings_changed();
+    let draft = app.settings_draft.as_ref();
+    let error = draft.and_then(|d| d.error.as_ref());
+    let hint = if let Some(error) = error {
+        text(error).color(p.colors.danger)
+    } else if changed && app.panel != Panel::Settings {
+        text("Save or cancel download defaults. Changes here apply immediately.")
+            .color(p.colors.text_muted)
+    } else if app.panel == Panel::Settings {
+        text("Download defaults apply to new reviews.").color(p.colors.text_muted)
+    } else {
+        text("Changes here take effect immediately.").color(p.colors.text_muted)
+    };
+    let mut actions = row![hint.size(12).width(Length::Fill)]
+        .spacing(8)
+        .align_y(Alignment::Center);
+    if changed {
+        actions = actions.push(components::action(
+            p,
+            "cancel-defaults",
+            "Cancel",
+            (!app.dialog_open).then_some(Message::ClosePanel),
+            Emphasis::Secondary,
+        ));
+    }
+    let ready = !app.busy() && draft.is_some_and(|d| d.settings(&app.defaults).is_ok());
+    actions
+        .push(components::action(
+            p,
+            "modal-apply",
+            if changed { "Save changes" } else { "Done" },
+            if changed {
+                ready.then_some(Message::Settings(SettingsAction::Save))
+            } else {
+                (!app.dialog_open).then_some(Message::ClosePanel)
+            },
+            Emphasis::Primary,
+        ))
+        .into()
+}
+
+fn access(app: &App) -> Element<'_, Message> {
     let presentation = app.presentation();
     let enabled = !app.busy() && !app.example;
-    let mode = app.downloader_preferences.mode;
     let browsers = BrowserChoice::ALL
         .iter()
         .copied()
         .filter(|browser| cfg!(target_os = "macos") || *browser != BrowserChoice::Safari)
         .collect::<Vec<_>>();
     let mut body = column![
-        section_title("Audio format for new reviews"),
-        options::format_selector(
-            app,
-            app.appearance.default_format.into(),
-            Message::DefaultFormat
-        ),
-        rule::horizontal(1).style(presentation.line()),
-        super::destination::settings(app),
-        rule::horizontal(1).style(presentation.line()),
         section_title("Browser access"),
         text(if app.auth.browser.is_some() {
             "Browser session connected"
@@ -255,9 +323,16 @@ pub fn settings(app: &App) -> Element<'_, Message> {
         ));
     }
 
-    body = body
-        .push(rule::horizontal(1).style(presentation.line()))
-        .push(section_title("Downloader"))
+    body.into()
+}
+
+fn advanced(app: &App) -> Element<'_, Message> {
+    let presentation = app.presentation();
+    let enabled = !app.busy() && !app.example;
+    let mode = app.downloader_preferences.mode;
+    let mut body = column![section_title("Downloader")]
+        .spacing(12)
+        .width(Length::Fill)
         .push(
             row![
                 text("yt-dlp").size(13).font(style::semibold()),
@@ -388,6 +463,9 @@ pub fn settings(app: &App) -> Element<'_, Message> {
         .into()
 }
 
-fn section_title(title: &str) -> Element<'_, Message> {
-    text(title).size(16).font(style::semibold()).into()
+fn section_title(title: &str) -> Element<'static, Message> {
+    text(title.to_owned())
+        .size(16)
+        .font(style::semibold())
+        .into()
 }

@@ -18,7 +18,7 @@ pub fn problem(detail: &str) -> Option<AccessProblem> {
         "cookies have expired",
         "cookies are expired",
     ]) {
-        ("expired", "Your YouTube session has expired.", "Open the selected browser profile, sign in to YouTube again, then return to Session settings and test access. Jacket reads the session again on your next attempt.")
+        ("expired", "Your YouTube session has expired.", "Open the selected browser profile, sign in to YouTube again, then return to Settings → Access and test access. Jacket reads the session again on your next attempt.")
     } else if contains(&[
         "dpapi",
         "failed to decrypt",
@@ -51,7 +51,7 @@ pub fn problem(detail: &str) -> Option<AccessProblem> {
         "choose your browser profile",
     ]) && contains(&["profile", "cookie"])
     {
-        ("profileMissing", "The selected browser profile is no longer available.", "Open Session settings, refresh the profile list, and choose the profile where you are signed in. Jacket will not switch profiles automatically.")
+        ("profileMissing", "The selected browser profile is no longer available.", "Open Settings → Access, refresh the profile list, and choose the profile where you are signed in. Jacket will not switch profiles automatically.")
     } else if contains(&[
         "http error 429",
         "too many requests",
@@ -71,7 +71,7 @@ pub fn problem(detail: &str) -> Option<AccessProblem> {
         "age-restricted",
         "session could not access the requested content",
     ]) {
-        ("signIn", "This browser session could not access the requested content.", "Open the link in the selected browser profile and confirm that you are signed in and can play it there. Then return to Session settings and test again; choose another profile if the account is wrong.")
+        ("signIn", "This browser session could not access the requested content.", "Open the link in the selected browser profile and confirm that you are signed in and can play it there. Then return to Settings → Access and test again. Choose another profile if the account is wrong.")
     } else {
         return None;
     };

@@ -1,13 +1,14 @@
 //! Native destination selection and the review-to-export save boundary.
 use super::destination_dialog::{self, Selection};
-use super::{persistence, App, Message, Panel};
+use super::{persistence, App, DefaultLocation, Message, Panel};
 use audio_engine::{CollectionMode, ExportPlan, Metadata, OrganizedOutput, OutputKind};
 use iced::Task;
 use jacket_core::PathRule;
 pub use jacket_desktop::DownloadDestination as ExportDestination;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MusicFolder {
     pub root: PathBuf,
     pub rule: PathRule,
@@ -29,7 +30,7 @@ impl MusicFolder {
             .chain(paths)
             .map(|path| {
                 if path.parent() != Some(directory) {
-                    return Err("This rule puts album tracks in different folders. Use a shared rule such as {{album_artist}}/{{album}}/{{song}}, or choose Queue As….");
+                    return Err("This rule puts album tracks in different folders. Use a shared rule such as {{album_artist}}/{{album}}/{{song}}, or choose another folder for this download.");
                 }
                 Ok(path.file_name().expect("resolved filename").to_string_lossy().into_owned())
             })
@@ -39,22 +40,45 @@ impl MusicFolder {
     }
 }
 
-pub struct MusicFolderEditor {
-    pub root: Option<PathBuf>,
-    pub rule: String,
-    pub error: Option<String>,
-    pub customize: bool,
-    pub(super) direct: bool,
-    pub(super) return_to: Panel,
-}
-
 impl App {
-    pub fn uses_music_folder(&self) -> bool {
-        self.is_album_folder()
-            || self
-                .review
-                .as_ref()
-                .is_some_and(|review| review.preferences.output_kind == OutputKind::File)
+    pub fn library(&self) -> Option<&MusicFolder> {
+        if self.destination.once.is_some() || !self.destination.settings.organize {
+            return None;
+        }
+        let file = self.review.as_ref()?.preferences.output_kind == OutputKind::File;
+        self.destination
+            .settings
+            .library
+            .as_ref()
+            .filter(|_| file || self.is_album_folder())
+    }
+
+    pub fn ordinary_folder(&self) -> Option<&Path> {
+        if let Some(folder) = &self.destination.once {
+            return Some(folder);
+        }
+        match &self.destination.settings.location {
+            DefaultLocation::Ask => None,
+            DefaultLocation::Downloads => self.folders.downloads.as_deref(),
+            DefaultLocation::Folder(path) => Some(path),
+        }
+    }
+
+    /// Preview and queue use the same portable, sanitized output name.
+    pub fn output_path(&self) -> Option<PathBuf> {
+        let review = self.review.as_ref()?;
+        if self.library().is_some() {
+            return if self.is_album_folder() {
+                self.music_album_path()
+            } else {
+                self.music_file_path()
+            };
+        }
+        let prefs = &review.preferences;
+        Some(
+            self.ordinary_folder()?
+                .join(output_name(prefs.output_kind, &prefs.title)),
+        )
     }
 
     pub fn is_album_folder(&self) -> bool {
@@ -69,7 +93,7 @@ impl App {
         if !self.is_album_folder() {
             return None;
         }
-        let folder = self.music_folder.as_ref()?;
+        let folder = self.library()?;
         let review = self.review.as_ref()?;
         let metadata = review.effective_metadata(*review.selected.iter().next()?)?;
         Some(folder.resolve(&metadata).parent()?.to_owned())
@@ -81,7 +105,7 @@ impl App {
                 .album_scan_key
                 .as_ref()
                 .is_some_and(|(identity, folder)| {
-                    self.music_folder.as_ref() == Some(folder)
+                    self.library() == Some(folder)
                         && self
                             .review
                             .as_ref()
@@ -112,7 +136,7 @@ impl App {
         {
             return Task::none();
         }
-        let (Some(folder), Some(review)) = (self.music_folder.clone(), &self.review) else {
+        let (Some(folder), Some(review)) = (self.library().cloned(), &self.review) else {
             return Task::none();
         };
         let identity = review.identity();
@@ -142,7 +166,7 @@ impl App {
         if review.preferences.output_kind != OutputKind::File || review.selected.len() != 1 {
             return None;
         }
-        let folder = self.music_folder.as_ref()?;
+        let folder = self.library()?;
         let metadata = review.effective_metadata(*review.selected.iter().next()?)?;
         Some(folder.resolve(&metadata))
     }
@@ -160,122 +184,11 @@ impl App {
             .unwrap_or_else(|| crate::example::album().tracks.remove(0).metadata)
     }
 
-    pub(super) fn open_music_folder(&mut self, direct: bool) -> Task<Message> {
-        let editor = MusicFolderEditor {
-            root: self.music_folder.as_ref().map(|folder| folder.root.clone()),
-            rule: self.music_folder.as_ref().map_or_else(
-                || PathRule::default().to_string(),
-                |folder| folder.rule.to_string(),
-            ),
-            error: None,
-            customize: false,
-            direct,
-            return_to: self.panel,
-        };
-        self.error = None;
-        self.music_folder_editor = Some(editor);
-        if direct {
-            self.pick_music_root()
-        } else {
-            self.panel = Panel::MusicFolder;
-            iced::widget::operation::focus("music-folder-root")
-        }
-    }
-
-    pub(super) fn close_music_folder(&mut self) -> Task<Message> {
-        let Some(editor) = self.music_folder_editor.take() else {
-            return Task::none();
-        };
-        self.panel = editor.return_to;
-        let focus = iced::widget::operation::focus(match self.panel {
-            Panel::Settings => "settings-music-folder",
-            Panel::Options => "export-music-folder",
-            _ if editor.direct || self.music_folder.is_none() => "save-output",
-            _ => "edit-music-folder",
-        });
-        Task::batch([self.restore_scroll(), focus])
-    }
-
-    pub(super) fn pick_music_root(&mut self) -> Task<Message> {
-        let Some(editor) = &mut self.music_folder_editor else {
-            return Task::none();
-        };
-        let current = editor.root.clone();
-        editor.error = None;
-        self.dialog_open = true;
-        self.notice = Some("Opening the system folder chooser…".into());
-        Task::perform(
-            destination_dialog::pick("Choose your music folder", current, Selection::Folder),
-            Message::MusicRootPicked,
-        )
-    }
-
-    pub(super) fn apply_music_folder(&mut self) -> Task<Message> {
-        let Some(editor) = &mut self.music_folder_editor else {
-            return Task::none();
-        };
-        let Some(root) = editor.root.clone() else {
-            editor.error = Some("Choose a music folder first.".into());
-            return iced::widget::operation::focus("music-folder-root");
-        };
-        let rule = match editor.rule.parse() {
-            Ok(rule) => rule,
-            Err(error) => {
-                editor.error = Some(error);
-                editor.customize = true;
-                return iced::widget::operation::focus("music-folder-rule");
-            }
-        };
-        self.save_music_folder(Some(MusicFolder { root, rule }))
-    }
-
-    pub(super) fn save_music_folder(&mut self, folder: Option<MusicFolder>) -> Task<Message> {
-        if let Some(editor) = &mut self.music_folder_editor {
-            editor.error = None;
-        }
-        if self.example {
-            self.music_folder = folder;
-            return self.close_music_folder();
-        }
-        let Some(desktop) = self.desktop.clone() else {
-            return Task::none();
-        };
-        self.dialog_open = true;
-        self.notice = Some("Saving music folder settings…".into());
-        persistence::background(
-            move || {
-                let folder = folder
-                    .map(|folder| {
-                        let canonical = folder
-                            .root
-                            .canonicalize()
-                            .ok()
-                            .filter(|path| path.is_dir())
-                            .ok_or(
-                                "Jacket couldn’t open that folder. Choose an available folder.",
-                            )?;
-                        if canonical.to_str().is_none() {
-                            return Err("The music folder needs a Unicode path.");
-                        }
-                        Ok(MusicFolder {
-                            root: canonical,
-                            rule: folder.rule,
-                        })
-                    })
-                    .transpose()?;
-                persistence::write_music_folder(&desktop, &folder)
-                    .map_err(|error| format!("Couldn’t save the music folder setting. {error}"))?;
-                Ok(folder)
-            },
-            Message::MusicFolderSaved,
-        )
-    }
-
     pub(super) fn save_export(&mut self, save_as: bool) -> Task<Message> {
-        if !save_as && self.uses_music_folder() && self.music_folder.is_none() {
-            return self.open_music_folder(true);
-        }
-        if !save_as && self.is_album_folder() && !matches!(self.album_folder_preview(), Some(Ok(_)))
+        if !save_as
+            && self.is_album_folder()
+            && self.library().is_some()
+            && !matches!(self.album_folder_preview(), Some(Ok(_)))
         {
             return self.sync_album_scan();
         }
@@ -297,10 +210,8 @@ impl App {
             }
         };
         self.error = None;
-        let library = self
-            .music_folder
-            .as_ref()
-            .filter(|_| self.uses_music_folder());
+        self.destination.queue_error = None;
+        let library = self.library();
         if let Some(folder) = library.filter(|_| !save_as) {
             let output = if self.is_album_folder() {
                 folder.album(&plan)
@@ -317,17 +228,23 @@ impl App {
             };
         }
 
-        let kind = plan.output_kind;
-        let mut title = audio_engine::export::sanitize_component(&plan.title);
-        let start_in = library.map(|folder| folder.root.clone());
-        if kind == OutputKind::Zip {
-            title.push_str(".zip");
+        if !save_as {
+            if let Some(folder) = self.ordinary_folder() {
+                let path = folder.join(output_name(plan.output_kind, &plan.title));
+                return self.begin_export(plan, ExportDestination::Picked(path));
+            }
         }
+
+        let kind = plan.output_kind;
+        let title = output_name(kind, &plan.title);
+        let start_in = library
+            .map(|folder| folder.root.clone())
+            .or_else(|| self.ordinary_folder().map(Path::to_owned));
         self.pending_plan = Some(plan);
         self.dialog_open = true;
         let (title, selection, notice) = match kind {
             OutputKind::Folder => (
-                "Choose a parent music folder",
+                "Choose where to create the folder",
                 Selection::Folder,
                 "Opening the system folder chooser…",
             ),
@@ -373,6 +290,19 @@ impl App {
     }
 }
 
+fn output_name(kind: OutputKind, title: &str) -> String {
+    let mut name = audio_engine::export::sanitize_component(title);
+    if kind == OutputKind::Zip && !is_zip(Path::new(&name)) {
+        name.push_str(".zip");
+    }
+    name
+}
+
+fn is_zip(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+}
+
 pub(super) fn resolve(kind: OutputKind, title: &str, picked: PathBuf) -> PathBuf {
     match kind {
         OutputKind::Folder => picked.join(audio_engine::export::sanitize_component(title)),
@@ -397,10 +327,7 @@ pub(super) fn resolve(kind: OutputKind, title: &str, picked: PathBuf) -> PathBuf
             }
         }
         OutputKind::Zip => {
-            if picked
-                .extension()
-                .is_some_and(|value| value.eq_ignore_ascii_case("zip"))
-            {
+            if is_zip(&picked) {
                 picked
             } else if let Some(name) = picked.file_name() {
                 let mut name = name.to_os_string();
@@ -415,9 +342,17 @@ pub(super) fn resolve(kind: OutputKind, title: &str, picked: PathBuf) -> PathBuf
 
 #[cfg(test)]
 mod tests {
-    use super::resolve;
+    use super::{output_name, resolve};
     use audio_engine::OutputKind;
     use std::path::PathBuf;
+
+    #[test]
+    fn default_names_keep_track_titles_and_avoid_duplicate_archive_extensions() {
+        assert_eq!(output_name(OutputKind::File, "Live.mp3"), "Live.mp3");
+        assert_eq!(output_name(OutputKind::Folder, "Dr. Song"), "Dr. Song");
+        assert_eq!(output_name(OutputKind::Zip, "Dr. Song"), "Dr. Song.zip");
+        assert_eq!(output_name(OutputKind::Zip, "Album.ZIP"), "Album.ZIP");
+    }
 
     #[test]
     fn audio_picker_accepts_typed_extensions_and_preserves_dotted_stems() {

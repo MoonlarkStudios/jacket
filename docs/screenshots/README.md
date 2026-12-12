@@ -9,10 +9,13 @@ and queue entries. Example mode disables downloads.
 | --- | --- | --- |
 | [Song details and cover controls](native-song-dark.png) | Jacket Dark | 1180 × 800 |
 | [Album review and track selection](native-album-compact-light.png) | Jacket Light | 600 × 600 |
+| [Download defaults](native-settings-dark.png) | Jacket Dark | 600 × 600 |
+| [Optional music library](native-library-dark.png) | Jacket Dark | 600 × 600 |
+| [One-time destination](native-location-light.png) | Jacket Light | 600 × 600 |
 | [Export preview and filenames](native-export-preview-dark.png) | Jacket Dark | 1180 × 800 |
 | [Downloads and retry controls](native-downloads-mocha.png) | Catppuccin Mocha | 1180 × 800 |
 
-The [before-and-after comparison](native-workspace-comparison.jpg) shows search,
+The earlier [before-and-after comparison](native-workspace-comparison.jpg) shows search,
 album review, and Downloads. The original screens are on the left.
 
 Run `mise run qualify:ui` to capture the full set of examples across themes and

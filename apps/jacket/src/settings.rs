@@ -16,7 +16,7 @@ macro_rules! choices {
 }
 choices!(FormatChoice { Compatible => "M4A / MP3", Preserve => "Keep source codec", Mp3 => "MP3" });
 choices!(ArtworkChoice { Shared => "Shared cover", PerTrack => "Per-track artwork", None => "No artwork" });
-choices!(OutputChoice { File => "Audio file", Folder => "Music folder", Zip => "ZIP archive" });
+choices!(OutputChoice { File => "Audio file", Folder => "Folder", Zip => "ZIP archive" });
 choices!(ModeChoice { Album => "Album · shared details", Collection => "Playlist · individual details" });
 choices!(BrowserChoice { Public => "Public access", Chrome => "Google Chrome", Firefox => "Firefox", Edge => "Microsoft Edge", Safari => "Safari" });
 choices!(EditAction { Keep => "Keep", Set => "Set", Clear => "Clear" });
@@ -134,7 +134,7 @@ impl<'de> Deserialize<'de> for Appearance {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum FormatPreference {
     #[default]

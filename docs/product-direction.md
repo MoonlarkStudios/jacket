@@ -53,7 +53,7 @@ downloader so inspection and export agree about the requested source.
 
 New song reviews default to **Audio file**: one tagged recording with its cover
 embedded where supported, without a directory or sidecar files. Albums and
-playlists default to **Music folder**. **ZIP archive** remains available. Existing
+playlists default to **Folder**. **ZIP archive** remains available. Existing
 saved reviews and unfinished exports retain their chosen output kind; older
 recovery records keep their legacy ZIP interpretation.
 
@@ -107,11 +107,10 @@ album. Keep each item's source, metadata, artwork, access context, progress, and
 retry state explicit. A failed or unavailable item should have a clear resolution
 while preserving completed work.
 
-Individual audio files can use a saved music folder and an editable organization
-rule built from effective music tags. Review shows the resolved path. The native
-folder picker chooses the root, and Save As handles one-off locations. A resumed
-export keeps the original destination. Folder and ZIP delivery retain their
-existing packaging workflow. A future queue must preserve repeated recordings,
+Songs and album folders can share an optional library organized by effective
+music tags. The review shows the resolved path and offers a one-time override.
+ZIPs and playlist folders use the ordinary download location. A resumed export
+keeps the original destination. A future queue must preserve repeated recordings,
 collection numbering and the boundaries between sources.
 
 The queue needs a documented ownership and persistence model before shipping:

@@ -18,7 +18,7 @@ pub fn view<'a>(app: &'a App, receipt: &'a Receipt, compact: bool) -> Element<'a
         .unwrap_or(&output.output_path);
     let (mut status, destination_icon, reveal_label) = match output.output_kind {
         OutputKind::File => ("Audio file saved", Icon::Music, "Show in folder"),
-        OutputKind::Folder => ("Music folder saved", Icon::Folder, "Open folder"),
+        OutputKind::Folder => ("Folder saved", Icon::Folder, "Open folder"),
         OutputKind::Zip => ("ZIP archive saved", Icon::Archive, "Show in folder"),
     };
     if let Some(album) = &output.album_save {

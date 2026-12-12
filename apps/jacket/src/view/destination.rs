@@ -1,163 +1,214 @@
+//! Destination controls shared by review and file preview.
 use super::components::{self, track_count, Emphasis};
-use super::focus_button;
-use crate::app::{App, Message, Panel};
-use crate::icons;
+use super::{focus_button, options};
+use crate::app::{App, DefaultLocation, FolderTarget, Message, Panel, SettingsAction};
+use crate::icons::{self, Icon};
+use crate::settings::{FormatChoice, OutputChoice};
 use crate::style;
 use audio_engine::{AlbumTrackState, AudioFormat, OutputKind};
-use iced::widget::{button, column, container, row, scrollable, space, text, text_input};
+use iced::widget::{button, column, container, row, rule, space, text, text_input, toggler};
 use iced::{Alignment, Element, Length};
 use jacket_core::PathRule;
 use std::path::Path;
+
+pub(super) fn shorten(path: &str, limit: usize) -> String {
+    if path.chars().count() <= limit {
+        return path.to_owned();
+    }
+    let start = limit / 3;
+    let mut result: String = path.chars().take(start).collect();
+    result.push('…');
+    let tail: String = path.chars().rev().take(limit - start - 1).collect();
+    result.extend(tail.chars().rev());
+    result
+}
+
+fn display_path(app: &App) -> Option<String> {
+    let review = app.review.as_ref()?;
+    let path = app.output_path()?;
+    if review.preferences.output_kind == OutputKind::File {
+        Some(full_path(&path, review.preferences.format))
+    } else {
+        Some(path.display().to_string())
+    }
+}
 
 pub fn save_bar(app: &App, compact: bool) -> Element<'_, Message> {
     let Some(review) = &app.review else {
         return space().into();
     };
     let p = app.presentation();
-    let album = app.is_album_folder();
-    let organized = app.uses_music_folder();
-    let configured = organized && app.music_folder.is_some();
     let preview = app.panel == Panel::Preview;
+    let library = app.library().is_some();
+    let album = app.is_album_folder() && library;
     let kind = review.preferences.output_kind;
-    let format = review.preferences.format;
-    let path = if album {
-        app.music_album_path()
-            .map(|path| path.display().to_string())
+    let ask = !library && app.ordinary_folder().is_none();
+    let path = if ask {
+        "Choose a location when you queue".into()
+    } else if let Some(path) = display_path(app) {
+        format!(
+            "Save to   {}",
+            shorten(&path, if compact { 60 } else { 50 })
+        )
     } else {
-        app.music_file_path().map(|stem| full_path(&stem, format))
+        "Choose tracks to see the destination".into()
+    };
+    let mut summary = if library {
+        "Music library".into()
+    } else {
+        OutputChoice::from(kind).to_string()
     };
     let scan = app.album_folder_preview();
-    let counts = scan.and_then(|result| result.as_ref().ok()).map(|scan| {
+    if let Some(Ok(scan)) = scan {
         let kept = scan.kept();
         let renamed = scan
             .tracks
             .iter()
             .filter(|track| track.state == AlbumTrackState::AddCopy)
             .count();
-        (kept, scan.tracks.len() - kept, renamed)
-    });
-    let choice = |id, label: &str, message, enabled: bool, emphasis| {
-        components::action(p, id, label, enabled.then_some(message), emphasis)
-    };
-    let dest_label = if let Some(path) = path {
-        path
-    } else if organized {
-        if configured {
-            "Music folder"
-        } else {
-            "Choose where to save"
-        }
-        .to_owned()
-    } else {
-        format!(
-            "{} · {}",
-            track_count(review.selected.len()),
-            match kind {
-                OutputKind::Zip => "ZIP archive",
-                _ => "Folder",
-            }
-        )
-    };
-    let mut destination = column![readable_path(dest_label, 34, app)]
-        .spacing(4)
-        .width(Length::Fill);
-    if configured {
-        destination = destination.push(
-            text(format!("{} selected", track_count(review.selected.len())))
-                .size(11)
-                .color(p.colors.text_muted),
-        );
-    }
-    if album && configured {
-        if let Some((kept, add, renamed)) = counts {
-            let mut summary = format!("{kept} already there · {add} to add");
-            if renamed > 0 {
-                summary.push_str(&format!(" · {renamed} with new filenames"));
-            }
-            destination = destination.push(text(summary).size(11).color(p.colors.text_muted));
-        } else if scan.is_none() && !app.example && !review.selected.is_empty() {
-            destination = destination.push(
-                text("Checking album folder…")
-                    .size(11)
-                    .color(p.colors.text_muted),
-            );
-        }
-    } else if configured && kind == OutputKind::File && !matches!(format, AudioFormat::Mp3) {
-        let codec = match format {
-            AudioFormat::Compatible => "M4A or MP3 · Extension confirmed after download",
-            _ => "Extension follows the source codec",
-        };
-        destination = destination.push(text(codec).size(11).color(p.colors.text_muted));
-    }
-    let mut location = row![
-        icons::view(components::output_icon(kind), p.colors.accent, 19.0),
-        destination
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
-    if configured {
-        location = location.push(focus_button::wrap(
-            "edit-music-folder",
-            button(text("Change…").size(12))
-                .padding([6, 8])
-                .style(p.quiet()),
-            (!app.busy()).then_some(Message::PickMusicFolder),
-            p.colors.accent,
+        summary.push_str(&format!(
+            " · {kept} to keep · {} to add",
+            scan.tracks.len() - kept
         ));
-    }
-    let label = if organized && !configured {
-        "Choose folder…"
+        if renamed > 0 {
+            summary.push_str(&format!(" · {renamed} with new filenames"));
+        }
+    } else if album && scan.is_none() && !app.example && !review.selected.is_empty() {
+        summary.push_str(" · Checking album folder…");
     } else {
-        "Queue download"
-    };
+        let format = FormatChoice::from(review.preferences.format);
+        summary.push_str(&format!(
+            " · {} · {format}",
+            track_count(review.selected.len())
+        ));
+        if app.destination.once.is_some() {
+            summary.push_str(" · This download only");
+        } else if kind == OutputKind::File && format != FormatChoice::Mp3 {
+            summary.push_str(" · Extension confirmed after download");
+        }
+    }
+
+    let location = focus_button::wrap(
+        "review-location",
+        button(
+            row![
+                icons::view(Icon::Folder, p.colors.accent, 19.0),
+                column![
+                    text(path)
+                        .size(13)
+                        .font(style::semibold())
+                        .wrapping(text::Wrapping::WordOrGlyph),
+                    text(summary).size(11).color(p.colors.text_muted),
+                ]
+                .spacing(3)
+                .width(Length::Fill),
+                icons::view(Icon::ChevronDown, p.colors.text_muted, 16.0),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .padding([7, 11])
+        .style(p.secondary()),
+        (!app.busy()).then_some(Message::OpenPanel(Panel::Location)),
+        p.colors.accent,
+    );
+
     let mut actions = row![if preview {
-        choice(
+        components::action(
+            p,
             "back-to-review",
             "Back to review",
-            Message::ClosePanel,
-            !app.dialog_open,
+            (!app.dialog_open).then_some(Message::ClosePanel),
             Emphasis::Secondary,
         )
     } else {
-        choice(
+        components::action(
+            p,
             "export-options",
             "Options…",
-            Message::OpenPanel(Panel::Options),
-            !app.busy(),
+            (!app.busy()).then_some(Message::OpenPanel(Panel::Options)),
             Emphasis::Secondary,
         )
     }]
-    .spacing(7)
+    .spacing(8)
     .align_y(Alignment::Center);
-    if album && !preview && configured {
-        actions = actions.push(choice(
-            "preview-files",
-            "Preview files",
-            Message::Preview,
-            app.can_preview(),
-            Emphasis::Secondary,
-        ));
-    }
     if compact || preview {
         actions = actions.push(space::horizontal());
     }
-    if organized {
-        actions = actions.push(choice(
-            "save-as",
-            "Queue As…",
-            Message::SaveAs,
-            app.can_export(),
+    if album && !preview {
+        actions = actions.push(components::action(
+            p,
+            "preview-files",
+            "Preview files",
+            app.can_preview().then_some(Message::Preview),
             Emphasis::Secondary,
         ));
     }
-    actions = actions.push(choice(
+    actions = actions.push(components::action(
+        p,
         "save-output",
-        label,
-        Message::Save,
-        app.can_export() && (!album || !configured || counts.is_some()),
+        if ask {
+            "Queue download…"
+        } else {
+            "Queue download"
+        },
+        (app.can_export() && (!album || matches!(scan, Some(Ok(_))))).then_some(Message::Save),
         Emphasis::Primary,
     ));
-    let mut bar = column![].spacing(7).width(Length::Fill);
+
+    let mut bar = column![].spacing(8).width(Length::Fill);
+    if let Some(changes) = app.destination.offer_defaults.filter(|_| !preview) {
+        let label = match (changes.location, changes.format) {
+            (true, _) if app.destination.once.is_some() => {
+                "Applying new defaults will replace this one-time folder."
+            }
+            (true, true) => "Location and format saved for new reviews.",
+            (true, false) => "Location saved for new reviews.",
+            _ => "Audio format saved for new reviews.",
+        };
+        bar = bar.push(
+            row![
+                text(label).size(12).width(Length::Fill),
+                components::action(
+                    p,
+                    "apply-defaults",
+                    "Apply to this review",
+                    (!app.busy()).then_some(Message::Settings(SettingsAction::ApplyDefaults)),
+                    Emphasis::Secondary
+                ),
+                components::action(
+                    p,
+                    "keep-review",
+                    "Dismiss",
+                    Some(Message::Settings(SettingsAction::DismissDefaults)),
+                    Emphasis::Quiet
+                )
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+    }
+    if let Some(error) = &app.destination.queue_error {
+        bar = bar.push(
+            row![
+                text(error)
+                    .size(12)
+                    .color(p.colors.danger)
+                    .width(Length::Fill)
+                    .wrapping(text::Wrapping::WordOrGlyph),
+                components::action(
+                    p,
+                    "change-destination",
+                    "Choose another folder…",
+                    (!app.busy()).then_some(Message::OpenPanel(Panel::Location)),
+                    Emphasis::Secondary
+                )
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+    }
     if let Some(Err(error)) = scan.filter(|_| !preview) {
         bar = bar.push(
             row![
@@ -165,15 +216,15 @@ pub fn save_bar(app: &App, compact: bool) -> Element<'_, Message> {
                     .size(12)
                     .color(p.colors.warning)
                     .width(Length::Fill),
-                choice(
+                components::action(
+                    p,
                     "check-album-folder",
-                    "Check again",
-                    Message::ScanAlbumFolder,
-                    !app.busy(),
+                    "Try again",
+                    (!app.busy()).then_some(Message::ScanAlbumFolder),
                     Emphasis::Secondary
-                ),
+                )
             ]
-            .spacing(7)
+            .spacing(8)
             .align_y(Alignment::Center),
         );
     }
@@ -181,220 +232,269 @@ pub fn save_bar(app: &App, compact: bool) -> Element<'_, Message> {
         bar.push(location).push(actions)
     } else {
         bar.push(
-            row![location.width(Length::Fill), actions]
-                .spacing(16)
+            row![location, actions]
+                .spacing(14)
                 .align_y(Alignment::Center),
         )
     }
+    .into()
+}
+
+pub fn location(app: &App) -> Element<'_, Message> {
+    let p = app.presentation();
+    let hint = if app.library().is_some() {
+        "Choosing another folder saves a separate copy of every selected track. Your library stays unchanged."
+    } else {
+        "Choose a folder for this download only. Your default stays the same."
+    };
+    let mut body = column![text(hint).size(13).color(p.colors.text_muted)].spacing(10);
+    if let Some(path) = display_path(app) {
+        body = body.push(text(path).size(13).wrapping(text::Wrapping::WordOrGlyph));
+    }
+    let choice = |id, name: &str, folder: Option<std::path::PathBuf>| {
+        focus_button::wrap(
+            id,
+            button(
+                row![
+                    icons::view(Icon::Folder, p.colors.accent, 17.0),
+                    text(name.to_owned())
+                        .size(13)
+                        .wrapping(text::Wrapping::WordOrGlyph)
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            )
+            .padding([10, 12])
+            .width(Length::Fill)
+            .style(p.secondary()),
+            (!app.busy()).then_some(Message::Settings(SettingsAction::UseOnce(folder))),
+            p.colors.accent,
+        )
+    };
+    if app.destination.once.is_some() {
+        body = body.push(choice("use-default", "Use default", None));
+    }
+    for (id, folder) in [
+        ("once-downloads", &app.folders.downloads),
+        ("once-music", &app.folders.music),
+    ] {
+        if let Some(path) = folder {
+            if app.library().is_some() || app.ordinary_folder() != Some(path) {
+                body = body.push(choice(id, &path.display().to_string(), Some(path.clone())));
+            }
+        }
+    }
+    body.into()
+}
+
+pub fn location_actions(app: &App) -> Element<'_, Message> {
+    let p = app.presentation();
+    row![
+        components::action(
+            p,
+            "cancel-location",
+            "Cancel",
+            (!app.dialog_open).then_some(Message::ClosePanel),
+            Emphasis::Secondary
+        ),
+        space::horizontal(),
+        components::action(
+            p,
+            "pick-once",
+            "Choose folder…",
+            (!app.busy()).then_some(Message::Settings(SettingsAction::Pick(FolderTarget::Once))),
+            Emphasis::Primary
+        )
+    ]
+    .spacing(8)
     .into()
 }
 
 pub fn settings(app: &App) -> Element<'_, Message> {
-    let p = app.presentation();
-    let status = app.music_folder.as_ref().map_or_else(
-        || "Choose a library folder for songs and albums.".into(),
-        |folder| folder.root.display().to_string(),
-    );
-    column![
-        row![
-            text("Music folder")
-                .size(15)
-                .font(style::semibold())
-                .width(Length::Fill),
-            focus_button::wrap(
-                "settings-music-folder",
-                button(
-                    text(if app.music_folder.is_some() {
-                        "Edit music folder…"
-                    } else {
-                        "Set up…"
-                    })
-                    .size(12)
-                )
-                .style(p.secondary())
-                .padding([7, 10]),
-                (!app.busy()).then_some(Message::OpenMusicFolder),
-                p.colors.accent,
-            )
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),
-        text(status)
-            .size(12)
-            .color(p.colors.text_muted)
-            .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-    ]
-    .spacing(6)
-    .into()
-}
-
-pub fn editor(app: &App) -> Element<'_, Message> {
-    let Some(editor) = &app.music_folder_editor else {
+    let Some(draft) = &app.settings_draft else {
         return space().into();
     };
     let p = app.presentation();
-    let root = editor.root.as_deref();
-    let parsed = editor.rule.parse::<PathRule>();
-    let mut content = column![
+    let values = &draft.values;
+    let enabled = !app.busy();
+    let choice = |id, label, selected, action| {
+        focus_button::wrap(
+            id,
+            button(text(label).size(13).width(Length::Fill).center())
+                .padding([9, 4])
+                .width(Length::Fill)
+                .style(p.choice(selected)),
+            enabled.then_some(Message::Settings(action)),
+            p.colors.accent,
+        )
+    };
+    let current = match &values.location {
+        DefaultLocation::Folder(path) => path.display().to_string(),
+        DefaultLocation::Downloads => app.folders.downloads.as_ref().map_or_else(
+            || "Downloads is unavailable. Jacket will ask where to save.".into(),
+            |path| path.display().to_string(),
+        ),
+        DefaultLocation::Ask => "Choose a location when you queue.".into(),
+    };
+    let location = column![
+        text("Default location").size(15).font(style::semibold()),
         row![
-            text("Root folder").size(13).font(style::semibold()),
-            space::horizontal(),
-            focus_button::wrap(
-                "music-folder-root",
-                button(
-                    text(if root.is_some() {
+            choice(
+                "use-downloads",
+                "Downloads",
+                values.location == DefaultLocation::Downloads,
+                SettingsAction::Location(DefaultLocation::Downloads)
+            ),
+            choice(
+                "ask-location",
+                "Ask every time",
+                values.location == DefaultLocation::Ask,
+                SettingsAction::Location(DefaultLocation::Ask)
+            ),
+            choice(
+                "pick-default",
+                "Choose folder…",
+                matches!(values.location, DefaultLocation::Folder(_)),
+                SettingsAction::Pick(FolderTarget::Default)
+            )
+        ]
+        .spacing(8),
+        text(current)
+            .size(12)
+            .color(p.colors.text_muted)
+            .wrapping(text::Wrapping::WordOrGlyph),
+    ]
+    .spacing(8);
+
+    let toggle = |active| Message::Settings(SettingsAction::Organize(active));
+    let organize = focus_button::wrap_control(
+        "organize-music",
+        toggler(values.organize)
+            .on_toggle_maybe(enabled.then_some(toggle))
+            .size(20)
+            .into(),
+        enabled.then_some(toggle(!values.organize)),
+        p.colors.accent,
+    );
+    let mut library = column![row![
+        column![
+            text("Organize songs and albums")
+                .size(15)
+                .font(style::semibold()),
+            text(if values.organize {
+                "ZIPs and playlist folders still use the default location."
+            } else {
+                "Use artist and album folders. Keep matching tracks you already have."
+            })
+            .size(12)
+            .color(p.colors.text_muted),
+        ]
+        .spacing(5)
+        .width(Length::Fill),
+        organize
+    ]
+    .spacing(12)
+    .align_y(Alignment::Center)]
+    .spacing(8);
+    if values.organize {
+        let path = values.library.as_ref().map_or_else(
+            || "Choose a library folder.".into(),
+            |folder| folder.root.display().to_string(),
+        );
+        let mut details = column![
+            row![
+                column![
+                    text("Library folder").size(13).font(style::semibold()),
+                    text(path).size(12).wrapping(text::Wrapping::WordOrGlyph)
+                ]
+                .spacing(4)
+                .width(Length::Fill),
+                components::action(
+                    p,
+                    "pick-library",
+                    if values.library.is_some() {
                         "Change folder…"
                     } else {
                         "Choose folder…"
-                    })
-                    .size(13)
+                    },
+                    enabled.then_some(Message::Settings(SettingsAction::Pick(
+                        FolderTarget::Library
+                    ))),
+                    Emphasis::Secondary
                 )
-                .padding([8, 12])
-                .style(p.secondary()),
-                (!app.busy()).then_some(Message::ChooseMusicRoot),
-                p.colors.accent,
-            ),
-        ]
-        .spacing(12)
-        .align_y(Alignment::Center),
-        text(root.map_or_else(
-            || "Choose where Jacket should save organized audio files.".into(),
-            |path| path.display().to_string()
-        ))
-        .size(13)
-        .color(p.colors.text_muted)
-        .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-    ]
-    .spacing(14)
-    .width(Length::Fill);
-    let valid_rule = parsed.is_ok();
-    match parsed {
-        Ok(rule) => {
-            let metadata = app.music_folder_sample();
-            let relative = rule.resolve(&metadata);
-            let stem = root.map_or_else(|| relative.clone(), |root| root.join(&relative));
-            content = content.push(
-                container(
-                    column![
-                        text("Path preview · MP3 example")
-                            .size(12)
-                            .font(style::semibold()),
-                        text(full_path(&stem, AudioFormat::Mp3))
-                            .size(13)
-                            .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-                    ]
-                    .spacing(8)
+            ]
+            .align_y(Alignment::Center)
+            .spacing(10),
+            row![
+                text("Example track")
+                    .size(12)
+                    .color(p.colors.text_muted)
                     .width(Length::Fill),
+                components::action(
+                    p,
+                    "customize-path",
+                    if draft.customize {
+                        "Hide naming"
+                    } else {
+                        "Customize naming…"
+                    },
+                    enabled.then_some(Message::Settings(SettingsAction::Customize)),
+                    Emphasis::Quiet
                 )
-                .padding(12)
-                .style(move |_| p.panel())
-                .width(Length::Fill),
-            );
+            ]
+            .align_y(Alignment::Center),
+        ]
+        .spacing(4);
+        match draft.rule.parse::<PathRule>() {
+            Ok(rule) => {
+                let relative = rule.resolve(&app.music_folder_sample());
+                let path = values
+                    .library
+                    .as_ref()
+                    .map_or_else(|| relative.clone(), |folder| folder.root.join(&relative));
+                details = details.push(
+                    text(full_path(&path, values.format.into()))
+                        .size(13)
+                        .wrapping(text::Wrapping::WordOrGlyph),
+                );
+            }
+            Err(error) => details = details.push(text(error).size(12).color(p.colors.danger)),
         }
-        Err(error) if editor.error.is_none() => {
-            content = content.push(text(error).size(12).color(p.colors.danger));
-        }
-        Err(_) => (),
-    }
-    let customize = focus_button::wrap(
-        "customize-path",
-        button(
-            text(if editor.customize {
-                "Hide path rule"
-            } else {
-                "Customize path…"
-            })
-            .size(12),
-        )
-        .padding([6, 8])
-        .style(p.quiet()),
-        (!app.busy()).then_some(Message::TogglePathRule),
-        p.colors.accent,
-    );
-    if editor.customize {
-        content = content.push(column![
-            row![text("Path rule").size(13).font(style::semibold()), space::horizontal(), customize]
-                .align_y(Alignment::Center),
-            text_input("{{album_artist}}/{{album}}/{{song}}", &editor.rule)
+        if draft.customize {
+            let input = text_input("{{album_artist}}/{{album}}/{{song}}", &draft.rule)
                 .id("music-folder-rule")
-                .on_input_maybe((!app.busy()).then_some(Message::MusicRule))
-                .on_submit_maybe((!app.busy() && root.is_some() && valid_rule).then_some(Message::ApplyMusicFolder))
                 .style(p.input())
-                .padding([9, 11]),
-            text("Fields  {{artist}}  {{album_artist}}  {{album}}  {{song}}")
-                .size(12).color(p.colors.text_muted),
-            text("A blank album skips its folder. A blank album artist uses the track artist. Jacket adds the file extension.")
-                .size(12).color(p.colors.text_muted),
-        ].spacing(8));
-    } else {
-        content = content.push(customize);
+                .padding([8, 10])
+                .size(13)
+                .on_input_maybe(
+                    enabled.then_some(|rule| Message::Settings(SettingsAction::Rule(rule))),
+                );
+            details = details
+                .push(input)
+                .push(text("Fields   {{artist}}   {{album_artist}}   {{album}}   {{song}}").size(12).color(p.colors.text_muted))
+                .push(text("A missing album skips its folder. Jacket adds the extension after download.").size(12).color(p.colors.text_muted));
+        }
+        library = library.push(
+            container(details)
+                .width(Length::Fill)
+                .padding(9)
+                .style(move |_| p.panel()),
+        );
     }
-    content.into()
-}
-
-pub fn editor_actions(app: &App) -> Element<'_, Message> {
-    let p = app.presentation();
-    let ready = app
-        .music_folder_editor
-        .as_ref()
-        .is_some_and(|editor| editor.root.is_some() && editor.rule.parse::<PathRule>().is_ok());
-    let mut buttons = row![focus_button::wrap(
-        "cancel-music-folder",
-        button(text("Cancel").size(13))
-            .padding([8, 10])
-            .style(p.secondary()),
-        (!app.dialog_open).then_some(Message::ClosePanel),
-        p.colors.accent,
-    )]
-    .spacing(8)
-    .align_y(Alignment::Center);
-    if app.music_folder.is_some() {
-        buttons = buttons.push(focus_button::wrap(
-            "clear-music-folder",
-            button(text("Forget music folder").size(12))
-                .padding([7, 8])
-                .style(p.quiet()),
-            (!app.busy()).then_some(Message::ClearMusicFolder),
-            p.colors.accent,
-        ));
-    }
-    let mut footer = column![].spacing(8);
-    if let Some(error) = app
-        .music_folder_editor
-        .as_ref()
-        .and_then(|editor| editor.error.as_ref())
-    {
-        footer = footer.push(text(error).size(12).color(p.colors.danger));
-    }
-    footer
-        .push(
-            buttons.push(space::horizontal()).push(focus_button::wrap(
-                "save-music-folder",
-                button(text("Save settings").size(13))
-                    .padding([9, 13])
-                    .style(p.primary()),
-                (ready && !app.busy()).then_some(Message::ApplyMusicFolder),
-                p.colors.accent,
-            )),
-        )
-        .into()
-}
-
-fn readable_path(path: String, max_height: u32, app: &App) -> Element<'_, Message> {
-    let p = app.presentation();
-    container(
-        scrollable(
-            text(path)
-                .size(12)
-                .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
-                .width(Length::Fill),
-        )
-        .style(p.scrollbar())
-        .direction(style::scroll_direction())
-        .width(Length::Fill),
-    )
-    .max_height(max_height)
-    .width(Length::Fill)
+    column![
+        location,
+        rule::horizontal(1).style(p.line()),
+        library,
+        rule::horizontal(1).style(p.line()),
+        column![
+            text("Audio format").size(15).font(style::semibold()),
+            options::format_selector(app, values.format.into(), |value| Message::Settings(
+                SettingsAction::Format(value)
+            ))
+        ]
+        .spacing(8),
+    ]
+    .spacing(10)
     .into()
 }
 

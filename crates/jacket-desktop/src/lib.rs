@@ -11,9 +11,11 @@ mod downloads;
 mod export_completion;
 pub mod recovery;
 pub mod reviews;
+mod user_folders;
 mod worker;
 pub mod youtube_music;
 
 pub use desktop::{Desktop, SessionAction};
 pub use downloads::{Download, DownloadDestination};
+pub use user_folders::UserFolders;
 pub use worker::{CatalogEvent, Event, Job};

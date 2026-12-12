@@ -82,7 +82,7 @@ impl OrganizedOutput {
     fn check_parent(&self, create: bool) -> Result<()> {
         if !self.root.is_dir() || !self.root.canonicalize().is_ok_and(|path| path == self.root) {
             return Err(EngineError::Invalid(
-                "The saved music folder is unavailable. Reconnect it, choose another folder, or use Save As…".into(),
+                "The music library is unavailable. Reconnect it or choose another folder for this download.".into(),
             ));
         }
         let directory = if self.album_stems.is_some() {

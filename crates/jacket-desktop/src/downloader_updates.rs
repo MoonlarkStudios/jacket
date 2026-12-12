@@ -102,7 +102,7 @@ pub fn selection_path(path: String, preferred: Option<String>) -> String {
 fn local_binary(path: Option<&str>) -> Result<PathBuf, String> {
     let path = PathBuf::from(path.ok_or("Choose a local yt-dlp executable.")?);
     if !path.is_absolute() || !path.is_file() {
-        return Err("Your local yt-dlp is unavailable. Choose another executable or switch to Automatic in yt-dlp settings.".into());
+        return Err("Your local yt-dlp is unavailable. Choose another executable or use Reset downloader in Settings → Advanced.".into());
     }
     #[cfg(unix)]
     {

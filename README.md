@@ -64,8 +64,10 @@ counts where YouTube Music supplies them.
    follows each playlist occurrence, so repeated songs remain distinct.
 3. Choose the format, output type and artwork behavior. Preview the effective tags
    and filenames before saving.
-4. Select **Queue download** to use your music folder or choose a location in the
-   native dialog. Continue browsing while Jacket downloads one item at a time.
+4. Check **Save to** and select **Queue download**. Jacket uses your system
+   Downloads folder when available. To save this item somewhere else, open the
+   destination, choose a folder, then check the updated path before queueing.
+   You can keep browsing while Jacket downloads one item at a time.
 
 The header’s **Downloads** dropdown shows recent activity and quick controls.
 Select **Open Downloads** for the full queue, including destinations and failure
@@ -78,22 +80,30 @@ Existing destination files are preserved; name collisions produce numbered copie
 Unfinished reviews and interrupted exports are retained locally for restart.
 Queued items keep the track selection, settings, and destination from review.
 
-Choose **Set up a music folder…** to save songs and albums under a root you pick
-in the native folder dialog. The default rule is `{{album_artist}}/{{album}}/{{song}}`.
-**Queue download** puts songs and album folder exports in the same library directory when
-their album tags match. The album preview shows existing recordings, tracks to
-add, and any filenames that need a numbered copy. Jacket keeps existing audio
-and sidecar files. Edit the rule in **Settings → Music folder**, or use
-**Queue As…** for a one-off location.
-Jacket shows the resolved path before saving and adds the extension for the
-output codec. A blank album skips its folder, and `{{album_artist}}` uses the
-track artist when the album artist is blank. A resumed export keeps its original
-destination.
+### Download settings
 
-Use Ctrl/Cmd+L to focus the source, Ctrl/Cmd+S to confirm the current review, and
-Ctrl/Cmd+, to open settings. Ctrl/Cmd+Shift+S opens **Queue As…** for a song or album.
-Escape closes an editor or returns from either Downloads view. Cancel downloads
-from the queue.
+In **Settings → Downloads**, keep **Downloads**, select **Choose folder…** for
+a different default, or choose **Ask every time**. If Jacket can't find the
+system Downloads folder, it asks where to save. Set your preferred audio format
+here too. **Save changes** updates new reviews. Choose **Apply to this review**
+to use the changes on an open review.
+
+Turn on **Organize songs and albums** to file songs and album folders by tag.
+Choose a library folder and check the example path. **Customize naming…** edits
+the default rule `{{album_artist}}/{{album}}/{{song}}`. A missing album skips
+that folder. A missing album artist falls back to the track artist. Jacket adds
+the audio extension once it knows the codec.
+
+The album preview shows matching recordings to keep, tracks to add and filenames
+that need a numbered copy. Jacket preserves existing audio and sidecar files.
+ZIPs and playlist folders still use the default location. Choosing another
+folder in review creates a separate copy of all selected tracks. **Use default**
+undoes that choice. Closing Jacket before queueing clears the temporary folder.
+
+Use Ctrl/Cmd+L to focus the source, Ctrl/Cmd+S to queue a review and Ctrl/Cmd+,
+to open settings. Ctrl/Cmd+Shift+S opens the native dialog and queues the item
+when you accept. Escape closes an editor or returns from either Downloads view.
+Cancel downloads from the queue.
 
 | Format | Behavior |
 | --- | --- |
@@ -114,7 +124,7 @@ wide windows and below it in narrow ones. A single song has its own view for
 tags and artwork. Choose **Options…** to set the output type, format, and name,
 then **Preview files** to check artwork, tags, and filenames before saving.
 
-Choose **Theme** in the header to select Jacket Dark, Jacket Light or Catppuccin
+Choose **Settings → Appearance** to select Jacket Dark, Jacket Light or Catppuccin
 Mocha, or load a custom TOML theme. Theme definitions use Resonant v2's version 1
 semantic format. Imported definitions are retained with the application settings;
 changing appearance preserves the review and export state. See [themes](docs/themes.md)
@@ -124,12 +134,14 @@ export checks are recorded in the [workflow pass](docs/native-workflow-verificat
 ## Local data and access
 
 Jacket has no application server or telemetry. The audio tools contact the source
-service and image hosts. Optional downloader updates contact GitHub; these update
-yt-dlp separately from Jacket. Whole-app automatic updates are not configured.
+service and image hosts. Optional downloader updates in **Settings → Advanced**
+contact GitHub and update yt-dlp separately from Jacket. Whole-app automatic
+updates are not configured.
 
-Public access is the default. Browser access is an explicit local selection of an
-installed browser profile, resolved again for each operation. Cookie contents and
-credential paths are excluded from review storage, export manifests and archives.
+Public access is the default. Choose an installed browser profile in
+**Settings → Access** and select **Use profile**. Jacket checks the profile for
+each operation. Cookie contents and credential paths are excluded from review
+storage, export manifests and archives.
 A successful public-link test does not establish access to private content.
 
 The app keeps the `com.moonlark.audio-dl` data namespace for migration. Recovery

@@ -89,7 +89,7 @@ def write_json(path, value):
     path.write_text(json.dumps(value))
 
 
-def prepare(home):
+def prepare(home, *, legacy=True):
     data = home / '.local/share/com.moonlark.audio-dl'
     fixture = home / 'smoke'
     old = fixture / 'original'
@@ -135,7 +135,8 @@ exit 1
     write_json(data / 'downloader/preferences.json',
                {'mode': 'local', 'autoUpdate': False, 'localPath': str(downloader)})
     config = data / 'music-folder.json'
-    write_json(config, {'root': str(old), 'rule': '{{artist}}/{{album}}/{{song}}'})
+    if legacy:
+        write_json(config, {'root': str(old), 'rule': '{{artist}}/{{album}}/{{song}}'})
     url = 'https://www.youtube.com/watch?v=fixture0001'
     tags = dict(MEDIA_TAGS, albumArtist=MEDIA_TAGS['artist'], trackNumber=1,
                 discNumber=1, releaseYear=2026)
@@ -267,7 +268,7 @@ def playlist_export(evidence, log, environment, recording, review, started_revie
         jacket = window('Jacket', app)
         time.sleep(1)
         key(jacket, 'ctrl+s')
-        choose(window('Choose a parent music folder', app), chosen)
+        choose(window('Choose where to create the folder', app), chosen)
         output = chosen / 'Evening rotation'
         manifest = output / 'manifest.json'
         wait_for('the playlist manifest', manifest.is_file)
@@ -278,6 +279,29 @@ def playlist_export(evidence, log, environment, recording, review, started_revie
         wait_for('playlist export completion', lambda: json.loads(review.read_text())['draft'] is None)
         time.sleep(0.7)
         run('import', '-window', jacket, evidence / 'playlist-saved.png')
+        run('wmctrl', '-ic', hex(int(jacket)))
+        assert app.wait(timeout=15) == 0
+
+
+def first_download(evidence, log, environment):
+    profile = Path.home() / 'first-run'
+    recording, _, _, config, review = prepare(profile, legacy=False)
+    downloads = profile / 'Local downloads'
+    downloads.mkdir()
+    xdg = profile / 'config'
+    xdg.mkdir()
+    (xdg / 'user-dirs.dirs').write_text(f'XDG_DOWNLOAD_DIR="{downloads}"\n')
+    environment = dict(environment, XDG_CONFIG_HOME=str(xdg), JACKET_DATA_DIR=str(config.parent),
+                       JACKET_CACHE_DIR=str(profile / 'cache'), JACKET_OFFLINE_RECORDING=str(recording))
+    with process([JACKET, '--compact'], log, failure_image=evidence / 'first-failure.png', env=environment) as app:
+        jacket = window('Jacket', app)
+        time.sleep(1)
+        run('import', '-window', jacket, evidence / 'first-review.png')
+        key(jacket, 'ctrl+s')
+        verify_export(downloads / 'One-off filename.mp3')
+        wait_for('first export completion', lambda: json.loads(review.read_text())['draft'] is None)
+        assert not config.exists() and not config.with_name('download-settings.json').exists()
+        time.sleep(0.7)
         run('wmctrl', '-ic', hex(int(jacket)))
         assert app.wait(timeout=15) == 0
 
@@ -294,9 +318,23 @@ def smoke(evidence):
         with process([JACKET, '--compact'], log, failure_image=evidence / 'failure.png', env=environment) as app:
             jacket = window('Jacket', app)
             time.sleep(1)
-            click(jacket, 552, 507)
+            key(jacket, 'ctrl+comma')
+            time.sleep(0.4)
+            # From Downloads, tab past the other sections, location choices and switch.
+            for _ in range(8):
+                key(jacket, 'Tab')
+                time.sleep(0.1)
+            key(jacket, 'Return')
             choose(window('Choose your music folder', app), selected)
-            wait_for('saved music folder', lambda: json.loads(config.read_text())['root'] == str(selected))
+            time.sleep(0.6)
+            key(jacket, 'ctrl+s')
+            settings = config.with_name('download-settings.json')
+            wait_for('saved music folder', lambda: settings.exists() and
+                     json.loads(settings.read_text())['library']['root'] == str(selected))
+            assert json.loads(config.read_text())['root'] == str(original)
+            time.sleep(0.5)
+            key(jacket, 'Return')  # Apply to this review.
+            time.sleep(0.4)
             key(jacket, 'ctrl+shift+s')
             key(window('Save audio file', app), 'Escape')
             time.sleep(0.6)
@@ -311,6 +349,7 @@ def smoke(evidence):
             run('import', '-window', jacket, evidence / 'organized-save.png')
             run('wmctrl', '-ic', hex(int(jacket)))
             assert app.wait(timeout=15) == 0
+        first_download(evidence, log, environment)
         album_recovery(evidence, log, environment, recording, destination.parent, review,
                        started_review, config.parent / 'downloads')
         playlist_export(evidence, log, environment, recording, review, started_review)

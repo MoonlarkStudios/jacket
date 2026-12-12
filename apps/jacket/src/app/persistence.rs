@@ -1,4 +1,5 @@
 use super::destination::MusicFolder;
+use super::download_settings::{DefaultLocation, DownloadSettings};
 use super::state::Boot;
 use super::Message;
 use crate::settings::Appearance;
@@ -65,11 +66,15 @@ pub(super) fn load() -> Result<Boot, String> {
             (Appearance::default(), false)
         }
     };
-    let music_folder = match read_music_folder(&desktop) {
-        Ok(folder) => folder,
+    let defaults = match read_download_settings(&desktop, appearance.default_format) {
+        Ok(value) => value,
         Err(error) => {
             warning = Some(warning.map_or(error.clone(), |warning| format!("{warning} {error}")));
-            None
+            DownloadSettings {
+                location: DefaultLocation::Ask,
+                format: appearance.default_format,
+                ..Default::default()
+            }
         }
     };
     Ok(Boot {
@@ -80,7 +85,8 @@ pub(super) fn load() -> Result<Boot, String> {
         draft,
         appearance,
         appearance_valid,
-        music_folder,
+        defaults,
+        folders: jacket_desktop::UserFolders::discover(),
         warning,
     })
 }
@@ -96,7 +102,41 @@ pub(super) fn read_appearance(desktop: &Desktop) -> Result<Appearance, String> {
     Ok(appearance)
 }
 
-#[derive(serde::Deserialize, serde::Serialize)]
+const DOWNLOAD_SETTINGS: &str = "download-settings.json";
+
+pub(super) fn read_download_settings(
+    desktop: &Desktop,
+    format: crate::settings::FormatPreference,
+) -> Result<DownloadSettings, String> {
+    let settings: Option<DownloadSettings> =
+        read_preferences(desktop, DOWNLOAD_SETTINGS, 32768, "download settings")?;
+    if let Some(settings) = settings {
+        settings.validate()?;
+        return Ok(settings);
+    }
+    // Existing libraries used the native picker for everything outside the library.
+    let library = read_music_folder(desktop)?;
+    Ok(DownloadSettings {
+        location: if library.is_some() {
+            DefaultLocation::Ask
+        } else {
+            DefaultLocation::Downloads
+        },
+        organize: library.is_some(),
+        library,
+        format,
+    })
+}
+
+pub(super) fn write_download_settings(
+    desktop: &Desktop,
+    settings: &DownloadSettings,
+) -> Result<(), String> {
+    settings.validate()?;
+    write_preferences(desktop, DOWNLOAD_SETTINGS, settings)
+}
+
+#[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SavedMusicFolder {
     root: std::path::PathBuf,
@@ -113,7 +153,7 @@ pub(super) fn read_music_folder(desktop: &Desktop) -> Result<Option<MusicFolder>
         "music folder preferences",
     )
     .map_err(|_| {
-        "Jacket’s music folder setting could not be read. Choose a music folder or use Queue As…"
+        "Jacket couldn’t read the saved library. Choose a location when queueing or update Settings."
     })?;
     if folder
         .as_ref()
@@ -159,18 +199,6 @@ fn read_preferences<T: serde::de::DeserializeOwned + Default>(
 
 pub(super) fn write_appearance(desktop: &Desktop, prefs: &Appearance) -> Result<(), String> {
     write_preferences(desktop, "native-preferences.json", prefs)
-}
-
-pub(super) fn write_music_folder(
-    desktop: &Desktop,
-    folder: &Option<MusicFolder>,
-) -> Result<(), String> {
-    let saved = folder.as_ref().map(|folder| SavedMusicFolder {
-        root: folder.root.clone(),
-        rule: folder.rule.clone(),
-        schema_version: 1,
-    });
-    write_preferences(desktop, "music-folder.json", &saved)
 }
 
 fn write_preferences(
