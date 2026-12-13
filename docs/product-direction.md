@@ -101,23 +101,17 @@ release; existing documentation screenshots show the earlier album interface.
 
 ## 2. Prepare several recordings with confidence
 
-Add a multiple-source queue once the single-review path is dependable. People
-should be able to collect several unrelated songs without making a fictitious
-album. Keep each item's source, metadata, artwork, access context, progress, and
-retry state explicit. A failed or unavailable item should have a clear resolution
-while preserving completed work.
+People can collect unrelated songs, albums and pasted links while browsing.
+Reviewing the selection prepares each source independently. An item retains
+its metadata, artwork, order and track numbering. Repeated links stay distinct.
+The optional library organizes songs and album folders by effective music tags.
+Users can also choose a temporary destination for the whole selection.
 
-Songs and album folders can share an optional library organized by effective
-music tags. The review shows the resolved path and offers a one-time override.
-ZIPs and playlist folders use the ordinary download location. A resumed export
-keeps the original destination. A future queue must preserve repeated recordings,
-collection numbering and the boundaries between sources.
-
-The queue needs a documented ownership and persistence model before shipping:
-stable item identities, bounded concurrency, cancellation scope, destination
-collisions, partial completion, disk-space errors, authentication changes, and
-restart recovery. Acceptance includes mixed songs and collections, duplicate
-links, an interrupted item beside completed items, and a missing destination.
+[Queue ownership and persistence](architecture.md#collected-sources) keep picks
+separate from an unfinished edit and from downloads in progress. The queue
+processes one download at a time. Failed lookups remain in the tray and failed
+downloads can be retried from Downloads. Review disk-space errors, interrupted
+jobs, access changes and missing destinations during platform qualification.
 
 ## 3. Offer an explicit Resonant handoff
 

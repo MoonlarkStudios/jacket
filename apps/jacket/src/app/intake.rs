@@ -97,13 +97,16 @@ impl Intake {
 
 impl App {
     pub(super) fn finish_inspection(&mut self, inspection: Inspection) -> Task<Message> {
-        self.finish_inspection_at(inspection, 0.0)
+        let mut review = Review::new(inspection, self.defaults.format.into());
+        review.preferences.destination = Some(self.defaults.review_location());
+        self.install_review(review, 0.0, None)
     }
 
-    pub(super) fn finish_inspection_at(
+    pub(super) fn install_review(
         &mut self,
-        inspection: Inspection,
+        review: Review,
         scroll: f32,
+        once: Option<std::path::PathBuf>,
     ) -> Task<Message> {
         let intake = self.intake.take();
         if intake.as_ref().is_some_and(|intake| intake.cancelling) {
@@ -114,16 +117,26 @@ impl App {
         self.catalog.clear_album_review();
         // Keep an explicit song/playlist choice available beside the link.
         if !SourceLink::parse(&self.url).is_ok_and(|link| link.has_playlist_context()) {
-            self.url = inspection.source_url.clone();
+            self.url = review.inspection.source_url.clone();
         }
         self.destination = Default::default();
-        let mut review = Review::new(inspection, self.defaults.format.into());
-        review.preferences.destination = Some(self.defaults.review_location());
+        self.destination.once = once;
+        self.invalidate_album_scan();
+        self.cover = review
+            .preferences
+            .shared_artwork_asset
+            .as_deref()
+            .and_then(|id| {
+                let desktop = self.desktop.as_ref()?;
+                Some((
+                    desktop.artwork_asset(id).ok()?,
+                    desktop.artwork_path(id).ok()?,
+                ))
+            });
         self.review = Some(review);
         self.example = self.example && self.desktop.is_none();
         self.example_previous = None;
         self.result = None;
-        self.cover = None;
         self.source_cover = None;
         self.source_cover_error = None;
         self.preview_cover = None;
@@ -156,7 +169,13 @@ impl App {
         } else {
             self.cover_preview()
         };
-        Task::batch([self.autosave(), cover])
+        let save = if self.active_source().is_some() {
+            self.capture_selected();
+            self.restore_scroll()
+        } else {
+            self.autosave()
+        };
+        Task::batch([save, cover])
     }
 
     pub(super) fn request_intake_cover(&self, request: IntakeCoverRequest) -> Task<Message> {

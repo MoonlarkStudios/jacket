@@ -35,6 +35,18 @@ impl Download {
     }
 }
 
+pub struct SelectedDownload {
+    pub identity: CompletionIdentity,
+    pub plan: ExportPlan,
+    pub destination: DownloadDestination,
+}
+
+#[derive(Clone)]
+pub struct SelectionResult {
+    pub identity: CompletionIdentity,
+    pub result: Result<Download, String>,
+}
+
 #[derive(Clone)]
 pub enum DownloadDestination {
     Picked(PathBuf),
@@ -92,18 +104,67 @@ impl Desktop {
         destination: DownloadDestination,
         identity: CompletionIdentity,
     ) -> Result<Download, String> {
+        self.queue_selection(vec![SelectedDownload {
+            identity,
+            plan,
+            destination,
+        }])?
+        .pop()
+        .expect("one result per requested download")
+        .result
+    }
+
+    /// Resolve retries once under the admission lock. A new occurrence of the
+    /// same URL has its own session, even when pasted twice in the same batch.
+    pub fn queue_selection(
+        &self,
+        entries: Vec<SelectedDownload>,
+    ) -> Result<Vec<SelectionResult>, String> {
         let _guard = self
             .download_claim()
             .lock()
             .map_err(|_| "Downloads is unavailable.")?;
-        if let Some(existing) = self
-            .downloads()?
-            .into_iter()
-            .find(|item| item.recipe.review_identity.as_ref() == Some(&identity))
-        {
-            let _ = self.retire_queued_review(&identity);
-            return Ok(existing);
+        let mut requested = std::collections::HashSet::new();
+        for entry in &entries {
+            entry.identity.validate()?;
+            if !requested.insert(&entry.identity.session_id) {
+                return Err("Every selection entry needs a distinct identifier.".into());
+            }
         }
+        let mut admitted = std::collections::HashMap::new();
+        for item in self.downloads()? {
+            if let Some(identity) = &item.recipe.review_identity {
+                if requested.contains(&identity.session_id) {
+                    admitted.insert(identity.clone(), item);
+                }
+            }
+        }
+        let mut results = Vec::with_capacity(entries.len());
+        for SelectedDownload {
+            identity,
+            plan,
+            destination,
+        } in entries
+        {
+            let result = match admitted.remove(&identity) {
+                Some(item) => Ok(item),
+                None => self.admit(plan, destination, identity.clone()),
+            };
+            if result.is_ok() {
+                // Only a durable recipe may retire its own saved revision.
+                let _ = self.retire_queued_review(&identity);
+            }
+            results.push(SelectionResult { identity, result });
+        }
+        Ok(results)
+    }
+
+    fn admit(
+        &self,
+        plan: ExportPlan,
+        destination: DownloadDestination,
+        review: CompletionIdentity,
+    ) -> Result<Download, String> {
         let (path, organized) = match &destination {
             DownloadDestination::Picked(path) => {
                 if path
@@ -130,7 +191,7 @@ impl Desktop {
                 (output.path(), Some(output))
             }
         };
-        let mut recipe = Self::export_recipe(plan, path, organized, Some(identity.clone()))?;
+        let mut recipe = Self::export_recipe(plan, path, organized, Some(review))?;
         let root = self.downloads_root();
         recovery::private_directory(&root).map_err(|error| error.to_string())?;
         crate::reviews::sync_directory(self.data_directory()).map_err(|error| error.to_string())?;
@@ -138,8 +199,6 @@ impl Desktop {
             recovery::job_directory(&root, &recipe.job_id).map_err(|error| error.to_string())?;
         recipe.save(&path).map_err(|error| error.to_string())?;
         crate::reviews::sync_directory(&root).map_err(|error| error.to_string())?;
-        // The recipe now owns the work. Startup can retry retiring its exact draft.
-        let _ = self.retire_queued_review(&identity);
         Ok(Download {
             recipe,
             result: None,
@@ -363,6 +422,62 @@ mod tests {
                 review.identity(),
             )
             .unwrap()
+    }
+
+    #[test]
+    fn failed_picks_do_not_block_other_sources_and_retries_keep_their_original_jobs() {
+        let root = tempfile::tempdir().unwrap();
+        let desktop = desktop(root.path());
+        let make = |id: &str, file: &str| SelectedDownload {
+            identity: CompletionIdentity {
+                session_id: id.to_owned(),
+                revision: 1,
+            },
+            plan: song("Repeated").plan(AuthOptions::default()).unwrap(),
+            destination: DownloadDestination::Picked(root.path().join(file)),
+        };
+        let batch = desktop
+            .queue_selection(vec![
+                make("first", "First"),
+                make("missing", "disconnected/Second"),
+                make("repeat", "Third"),
+            ])
+            .unwrap();
+        let first = batch[0].result.as_ref().unwrap();
+        assert!(batch[1].result.is_err());
+        assert!(batch[2].result.is_ok());
+        assert_eq!(desktop.downloads().unwrap().len(), 2);
+        let retried = desktop
+            .queue_selection(vec![make("first", "Changed"), make("missing", "Recovered")])
+            .unwrap();
+        let original = retried[0].result.as_ref().unwrap();
+        assert_eq!(original.recipe.job_id, first.recipe.job_id);
+        assert_eq!(original.recipe.output_path, first.recipe.output_path);
+        assert!(retried[1].result.is_ok());
+        assert_eq!(desktop.downloads().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn one_and_many_share_a_durable_identity_but_a_new_revision_is_independent() {
+        let root = tempfile::tempdir().unwrap();
+        let desktop = desktop(root.path());
+        let mut review = song("Encore");
+        let first = queue(&desktop, &review, root.path().join("First"));
+        let retry = desktop
+            .queue_selection(vec![SelectedDownload {
+                identity: review.identity(),
+                plan: review.plan(AuthOptions::default()).unwrap(),
+                destination: DownloadDestination::Picked(root.path().join("Second")),
+            }])
+            .unwrap();
+        assert_eq!(
+            first.recipe.job_id,
+            retry[0].result.as_ref().unwrap().recipe.job_id
+        );
+        review.changed().unwrap();
+        let next = queue(&desktop, &review, root.path().join("New"));
+        assert_ne!(first.recipe.job_id, next.recipe.job_id);
+        assert_eq!(desktop.downloads().unwrap().len(), 2);
     }
 
     #[test]

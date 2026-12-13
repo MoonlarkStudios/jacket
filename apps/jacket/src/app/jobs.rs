@@ -98,10 +98,14 @@ impl App {
             Some(Event::Failed(error)) => tasks.push(self.catalog_finished(Err(error))),
             _ => {}
         }
+        self.tick_selection();
+        tasks.push(self.scan_selection());
         self.tick_downloads();
         if self.close_after_job
             && self.job.is_none()
             && self.catalog_job.is_none()
+            && !self.selection.saving
+            && !self.selection.looking_up()
             && self.downloads.active().is_none()
             && !self.downloads.writing()
             && !self.dialog_open

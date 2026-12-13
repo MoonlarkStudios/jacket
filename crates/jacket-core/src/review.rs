@@ -50,7 +50,16 @@ struct NumberChange {
 }
 
 impl Review {
-    pub fn new(mut inspection: Inspection, format: AudioFormat) -> Self {
+    pub fn new(inspection: Inspection, format: AudioFormat) -> Self {
+        Self::for_session(uuid::Uuid::new_v4(), inspection, format)
+    }
+
+    /// Keep the occurrence's identity when a lightweight selection is inspected.
+    pub fn for_session(
+        session: uuid::Uuid,
+        mut inspection: Inspection,
+        format: AudioFormat,
+    ) -> Self {
         let preferences = Preferences::from_inspection(&inspection, format);
         if preferences.mode == CollectionMode::Album {
             fill_numbers(&mut inspection, false);
@@ -59,12 +68,17 @@ impl Review {
             selected: (0..inspection.tracks.len()).collect(),
             inspection,
             preferences,
-            session_id: uuid::Uuid::new_v4().to_string(),
+            session_id: session.to_string(),
             revision: 1,
             bulk_undo: Vec::new(),
             numbering_undo: Vec::new(),
             last_move: None,
         }
+    }
+
+    /// Continue editing separately after removing the original selection.
+    pub fn detach(&mut self) {
+        self.session_id = uuid::Uuid::new_v4().to_string();
     }
 
     pub fn from_draft(draft: ReviewDraft) -> Result<Self, String> {

@@ -78,7 +78,19 @@ pub(super) fn load() -> Result<Boot, String> {
             }
         }
     };
+    let picks = super::selection::restore(&desktop, &downloads).unwrap_or_else(|error| {
+        warning = Some(
+            warning
+                .take()
+                .map_or(error.clone(), |warning| format!("{warning} {error}")),
+        );
+        Vec::new()
+    });
+    // A crash between writing the selection and retiring the one-off must
+    // not reopen a stale editor for an occurrence already in the selection.
+    let draft = draft.filter(|saved| !picks.iter().any(|pick| pick.id == saved.session_id));
     Ok(Boot {
+        picks,
         recovery: desktop.pending_export(),
         downloads,
         downloader_preferences: desktop.downloader_preferences()?,
@@ -177,7 +189,7 @@ pub(super) fn read_music_folder(desktop: &Desktop) -> Result<Option<MusicFolder>
     }))
 }
 
-fn read_preferences<T: serde::de::DeserializeOwned>(
+pub(super) fn read_preferences<T: serde::de::DeserializeOwned>(
     desktop: &Desktop,
     name: &str,
     max_bytes: u64,
@@ -206,7 +218,7 @@ pub(super) fn write_appearance(desktop: &Desktop, prefs: &Appearance) -> Result<
     write_preferences(desktop, "native-preferences.json", prefs)
 }
 
-fn write_preferences(
+pub(super) fn write_preferences(
     desktop: &Desktop,
     name: &str,
     prefs: &impl serde::Serialize,

@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 const MAX_REVISION: u64 = 9_007_199_254_740_991;
 
 /// The persisted review snapshot used to conditionally retire a completed export.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CompletionIdentity {
     pub session_id: String,

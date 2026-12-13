@@ -15,6 +15,7 @@ mod options;
 mod preferences;
 mod preview;
 mod receipt;
+mod selection;
 mod shell;
 mod shortcuts;
 mod song;

@@ -22,6 +22,9 @@ impl App {
     }
 
     pub(super) fn autosave(&mut self) -> Task<Message> {
+        if self.current_selected() {
+            return Task::batch([self.save_picks(), self.restore_scroll()]);
+        }
         if self.example {
             return self.restore_scroll();
         }
@@ -57,6 +60,8 @@ impl App {
         self.close_after_job = true;
         if self.job.is_some()
             || self.catalog_job.is_some()
+            || self.selection.saving
+            || self.selection.looking_up()
             || self.downloads.active().is_some()
             || self.downloads.writing()
             || self.dialog_open
@@ -69,10 +74,25 @@ impl App {
         self.dialog_open = true;
         if !self.example {
             if let Some(desktop) = self.desktop.clone() {
-                let draft = self.review.as_ref().map(Review::draft);
+                let draft = self
+                    .review
+                    .as_ref()
+                    .filter(|_| self.needs_standalone_save())
+                    .map(Review::draft);
                 let appearance = self.appearance_valid.then(|| self.appearance.clone());
+                let retry = self
+                    .selection
+                    .save_error
+                    .as_ref()
+                    .map(|_| self.selection.items.clone());
                 return persistence::background(
-                    move || persistence::persist_before_close(&desktop, draft, appearance),
+                    move || {
+                        if let Some(picks) = retry {
+                            super::selection::save(&desktop, &picks)
+                                .map_err(|e| format!("Couldn’t save selection. {e}"))?;
+                        }
+                        persistence::persist_before_close(&desktop, draft, appearance)
+                    },
                     Message::CloseReady,
                 );
             }

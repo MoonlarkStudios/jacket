@@ -14,6 +14,7 @@ mod lifecycle;
 mod persistence;
 mod receipt;
 mod review_tools;
+pub(crate) mod selection;
 mod startup;
 mod state;
 #[cfg(test)]
@@ -30,4 +31,5 @@ pub(crate) use focus::CATALOG_SCROLL_ID;
 pub use intake::SourceKind;
 pub use jacket_core::DefaultLocation;
 pub use receipt::Receipt;
+pub use selection::SelectionAction;
 pub use state::{App, Message, Panel, ProfileChoice};

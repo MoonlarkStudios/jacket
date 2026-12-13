@@ -167,29 +167,30 @@ fn album_view<'a>(app: &'a App, album: &'a AlbumPage, compact: bool) -> Element<
         .spacing(8)
         .height(Length::Fill)
         .width(Length::Fill);
-    if !reviewing {
-        if app.catalog.edition_shelf().is_some_and(|shelf| shelf.open) {
-            content = content.push(
-                container(
-                    scrollable(other_editions(app))
-                        .id("editions")
-                        .height(Length::Shrink)
-                        .style(p.scrollbar()),
-                )
-                .max_height(if compact { 130 } else { 180 }),
-            );
-        }
-        if let Some(warning) = album.inspection.warnings.first() {
+    let editions =
+        !app.panel.review_tool() && app.catalog.edition_shelf().is_some_and(|shelf| shelf.open);
+    if editions {
+        let shelf = scrollable(other_editions(app))
+            .id("editions")
+            .style(p.scrollbar());
+        content = if compact {
+            content.push(shelf.height(Length::Fill))
+        } else {
+            content.push(container(shelf.height(Length::Shrink)).max_height(180))
+        };
+    }
+    if !editions || !compact {
+        if let Some(warning) = album.inspection.warnings.first().filter(|_| !reviewing) {
             content = content.push(text(warning).size(12).color(p.colors.text_muted));
         }
+        content = content.push(if reviewing {
+            crate::track_list::view(app, compact)
+        } else {
+            crate::track_list::album_preview(app, &album.inspection, compact)
+        });
     }
-    let tracks = if reviewing {
-        crate::track_list::view(app, compact)
-    } else {
-        crate::track_list::album_preview(app, &album.inspection, compact)
-    };
     let body = container(
-        container(content.push(tracks))
+        container(content)
             .padding([8, edge])
             .max_width(workspace::COLLECTION_WIDTH)
             .width(Length::Fill),
@@ -201,7 +202,7 @@ fn album_view<'a>(app: &'a App, album: &'a AlbumPage, compact: bool) -> Element<
         super::workspace::with_review_tools(app, compact, body.into())
     ]
     .height(Length::Fill);
-    if reviewing {
+    if reviewing && !(editions && compact) {
         view = view.push(super::workspace::review_footer(app, compact));
     }
     if app.catalog.error.is_some() || app.catalog.pending.is_some() || app.catalog.confirm_replace {
@@ -258,15 +259,24 @@ fn search_header(app: &App, compact: bool, landing: bool) -> Element<'_, Message
         space().into()
     };
     let mut filters = row![catalog_search::filters(app)].align_y(Alignment::Center);
-    if app.review.is_some() || app.result.is_some() {
+    if (app.review.is_some() && !app.current_selected()) || app.result.is_some() {
         filters = filters.push(space::horizontal()).push(action(
             app,
             "return-to-review",
-            "Back to review",
+            "Resume editing",
             Action::ReturnToReview,
             !app.busy(),
             false,
         ));
+    }
+    if landing
+        && catalog.query.is_empty()
+        && (app.review.is_none() || app.current_selected())
+        && app.result.is_none()
+    {
+        filters = filters
+            .push(space::horizontal())
+            .push(super::selection::paste(app));
     }
     let mut header = column![intro, search_field(app, landing)].align_x(if landing {
         Alignment::Center
@@ -374,6 +384,15 @@ fn search_field(app: &App, landing: bool) -> Element<'_, Message> {
     let input = text_input("Artist, album, song or YouTube link", &catalog.query)
         .id("album-search")
         .on_input_maybe(editing.then_some(|query| Message::Catalog(Action::Query(query))))
+        // iced strips newlines from single-line inputs. Read the original paste
+        // when a list of links would otherwise be joined into one invalid URL.
+        .on_paste_maybe(editing.then_some(|query: String| {
+            if query.trim_start().starts_with("https://") && query.matches("https://").count() > 1 {
+                Message::Selection(crate::app::SelectionAction::Paste)
+            } else {
+                Message::Catalog(Action::Query(query))
+            }
+        }))
         .on_submit_maybe(submit)
         .size(16)
         .padding(Padding {
@@ -415,6 +434,9 @@ fn album_header<'a>(app: &'a App, page: &'a AlbumPage, compact: bool) -> Element
     let album = &page.inspection;
     let count = album.tracks.len();
     let mut details = Vec::new();
+    if let Some(status) = app.downloads.status_for(&album.source_url) {
+        details.push(status.to_owned());
+    }
     let review = album_review(app);
     if let Some(year) = review.map_or(album.album_release_year, |review| review.preferences.year) {
         details.push(year.to_string());
@@ -450,40 +472,29 @@ fn album_header<'a>(app: &'a App, page: &'a AlbumPage, compact: bool) -> Element
                 workspace::collection_actions(app, review)
             }
         } else {
-            let mut actions = row![
-                action(
-                    app,
-                    "review-album",
-                    "Review & queue",
-                    Action::Review,
-                    idle,
-                    true
-                ),
-                action(
-                    app,
-                    "toggle-editions",
-                    if app.catalog.edition_shelf().is_some_and(|shelf| shelf.open) {
-                        "Hide editions"
-                    } else {
-                        "Other editions"
-                    },
-                    Action::ToggleEditions,
-                    idle,
-                    false,
-                ),
-            ]
-            .spacing(8);
-            if let Some(status) = app.downloads.status_for(&album.source_url) {
-                actions = actions.push(text(status).size(12).color(p.colors.accent));
-            }
-            actions
-                .align_y(Alignment::Center)
-                .wrap()
-                .vertical_spacing(6)
-                .into()
+            space().into()
         };
-    column![
+    let mut nav = row![
         navigation(app, "album-back", idle, reviewing),
+        space::horizontal()
+    ]
+    .align_y(Alignment::Center);
+    if !app.panel.review_tool() && !app.catalog.confirm_replace {
+        nav = nav.push(action(
+            app,
+            "toggle-editions",
+            if app.catalog.edition_shelf().is_some_and(|shelf| shelf.open) {
+                "Hide editions"
+            } else {
+                "Other editions"
+            },
+            Action::ToggleEditions,
+            idle,
+            false,
+        ));
+    }
+    column![
+        nav,
         row![
             cover,
             column![
@@ -508,18 +519,16 @@ fn album_header<'a>(app: &'a App, page: &'a AlbumPage, compact: bool) -> Element
 
 fn album_artist_credits<'a>(app: &'a App, page: &'a AlbumPage) -> Element<'a, Message> {
     if let Some(review) = album_review(app) {
-        return text(&review.preferences.album_artist).size(16).into();
-    }
-    if app.reviewing_catalog_album() {
-        return text(
-            page.artists
-                .iter()
-                .map(|artist| artist.name.as_str())
-                .collect::<Vec<_>>()
-                .join(" & "),
-        )
-        .size(16)
-        .into();
+        let original = page
+            .inspection
+            .tracks
+            .first()
+            .map(|track| track.metadata.album_artist.as_str());
+        if original != Some(review.preferences.album_artist.as_str())
+            && !review.preferences.album_artist.trim().is_empty()
+        {
+            return text(&review.preferences.album_artist).size(16).into();
+        }
     }
     if page.artists.is_empty() {
         let artist = page
@@ -589,7 +598,7 @@ pub(super) fn navigation(
         actions = actions.push(space::horizontal()).push(action(
             app,
             "return-to-review",
-            "Back to review",
+            "Resume editing",
             Action::ReturnToReview,
             enabled,
             false,
@@ -697,7 +706,7 @@ fn status(app: &App) -> Element<'_, Message> {
     if catalog.confirm_replace {
         footer = footer
             .push(
-                text("Replace the current review?")
+                text("Keep your edits in the selection and open this item?")
                     .size(14)
                     .font(style::semibold()),
             )
@@ -706,7 +715,7 @@ fn status(app: &App) -> Element<'_, Message> {
                     action(
                         app,
                         "keep-current-review",
-                        "Keep current review",
+                        "Keep editing",
                         Action::ReturnToReview,
                         !app.busy(),
                         false
@@ -714,7 +723,7 @@ fn status(app: &App) -> Element<'_, Message> {
                     action(
                         app,
                         "confirm-album-review",
-                        "Replace and review",
+                        "Add & continue",
                         Action::ConfirmReview,
                         !app.busy(),
                         true

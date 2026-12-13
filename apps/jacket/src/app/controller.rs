@@ -98,8 +98,11 @@ impl App {
             iced::time::every(Duration::from_millis(100)).map(|_| Message::Tick),
             window::close_requests().map(Message::CloseRequested),
             iced::event::listen_with(|event, status, _window| {
-                if matches!(event, iced::Event::Window(window::Event::Opened { .. })) {
-                    return Some(Message::NativeReady);
+                if let iced::Event::Window(window::Event::Opened { size, .. }) = event {
+                    return Some(Message::NativeReady(size.width));
+                }
+                if let iced::Event::Window(window::Event::Resized(size)) = event {
+                    return Some(Message::WindowWidth(size.width));
                 }
                 if let iced::Event::Window(window::Event::Rescaled(scale)) = &event {
                     return Some(Message::DisplayScale(*scale));
@@ -167,6 +170,7 @@ impl App {
                     Ok(boot) => {
                         self.recovery = boot.recovery;
                         self.downloads.items = boot.downloads;
+                        self.selection.items = boot.picks;
                         self.appearance = boot.appearance;
                         self.appearance_valid = boot.appearance_valid;
                         self.defaults = boot.defaults;
@@ -220,6 +224,7 @@ impl App {
                 }
             }
             Message::Tick => return self.tick(),
+            Message::Selection(action) => return self.update_selection(action),
             Message::Downloads(action) => return self.update_downloads(action),
             Message::Settings(action) => return self.update_settings(action),
             Message::DownloadQueued(identity, result) => {
@@ -231,6 +236,9 @@ impl App {
             }
             Message::ThemeShortcut(preset) if self.panel == Panel::Appearance => {
                 return self.update(Message::ThemePreset(preset))
+            }
+            Message::Save if self.panel == Panel::Selection => {
+                return self.update_selection(super::SelectionAction::Queue);
             }
             Message::PrimaryAction => {
                 return match self.panel {
@@ -255,7 +263,14 @@ impl App {
                     _ => Task::none(),
                 }
             }
-            Message::NativeReady => {
+            Message::WindowWidth(width) => {
+                self.selection.wide = width >= 1000.0;
+                if !self.selection.wide && self.selection.sidebar {
+                    self.selection.leave();
+                }
+            }
+            Message::NativeReady(width) => {
+                self.selection.wide = width >= 1000.0;
                 crate::platform::window_ready();
                 return Task::batch([
                     self.load_owned_artwork(),
@@ -296,7 +311,12 @@ impl App {
                 self.intent = SourceIntent::Song;
                 self.source_error = None;
             }
-            Message::Pasted(url) if !self.busy() && !self.panel.review_tool() => {
+            Message::Pasted(url) if self.catalog.visible && url.split_whitespace().count() > 1 => {
+                return self.update_selection(super::SelectionAction::Pasted(url));
+            }
+            Message::Pasted(url)
+                if !self.busy() && !self.panel.review_tool() && self.panel != Panel::Selection =>
+            {
                 self.catalog.visible = false;
                 self.url = url.trim().to_owned();
                 self.intent = SourceIntent::Song;
@@ -322,7 +342,7 @@ impl App {
                     return self.update(Message::FocusSource);
                 }
                 self.source_error = None;
-                if (!self.example && self.review.is_some())
+                if (!self.example && self.needs_standalone_save())
                     || self
                         .example_previous
                         .as_ref()
@@ -553,7 +573,11 @@ impl App {
                     && ((!self.panel.review_tool()
                         && !matches!(
                             self.panel,
-                            Panel::Editor | Panel::Cover | Panel::Crop | Panel::Location
+                            Panel::Editor
+                                | Panel::Cover
+                                | Panel::Crop
+                                | Panel::Location
+                                | Panel::Selection
                         ))
                         || panel == self.panel) =>
             {
@@ -580,6 +604,9 @@ impl App {
             Message::ClosePanel => {
                 if self.dialog_open {
                     return Task::none();
+                }
+                if self.panel == Panel::Selection {
+                    return self.close_selection();
                 }
                 if self.panel == Panel::Location {
                     return self.close_location();
@@ -738,6 +765,15 @@ impl App {
                     }
                     return Task::none();
                 }
+                if self.current_selected() {
+                    if let Some(identity) = self.review.as_ref().map(Review::identity) {
+                        self.consume_pick(&identity);
+                    }
+                    return Task::batch([self.finish_editor(), self.save_picks()]);
+                }
+                if !self.needs_standalone_save() {
+                    return self.finish_editor();
+                }
                 if let (Some(desktop), Some(review)) = (self.desktop.clone(), &self.review) {
                     let identity = review.identity();
                     self.dialog_open = true;
@@ -751,7 +787,7 @@ impl App {
             Message::ReviewDiscarded(result) => {
                 self.dialog_open = false;
                 match result {
-                    Ok(true) => self.clear_review(),
+                    Ok(true) => return self.finish_editor(),
                     Ok(false) => {
                         self.error = Some(
                             "The saved review changed. Reopen Jacket before discarding it.".into(),
@@ -805,6 +841,9 @@ impl App {
                 Err(error) => self.error = Some(error),
             },
             Message::CloseRequested(id) => {
+                if self.panel == Panel::Selection || self.selection.in_sidebar() {
+                    self.selection.leave();
+                }
                 self.close_window = Some(id);
                 if self.job.is_some()
                     || self.catalog_job.is_some()
@@ -948,6 +987,9 @@ impl App {
                     }
                     Err(error) => self.error = Some(format!("Theme could not be loaded: {error}")),
                 }
+            }
+            Message::PasteLink if self.panel == Panel::Selection => {
+                return self.update_selection(super::SelectionAction::Paste);
             }
             Message::PasteLink if !self.busy() && !self.panel.review_tool() => {
                 return iced::clipboard::read()
@@ -1317,6 +1359,15 @@ impl App {
             Message::Opened(Err(error)) => self.error = Some(error),
             Message::FocusSource if !self.busy() && self.panel == Panel::Workspace => {
                 self.catalog.dismiss_song_menu();
+                if self.review.is_some()
+                    && self.source_error.is_none()
+                    && self
+                        .review
+                        .as_ref()
+                        .is_some_and(|review| review.inspection.source_url == self.url)
+                {
+                    return self.update_catalog(super::CatalogAction::FocusSearch);
+                }
                 self.park_catalog_album();
                 self.catalog.visible = false;
                 return iced::widget::operation::focus("source-url");
@@ -1338,12 +1389,16 @@ impl App {
                     return Task::none();
                 } else if self.downloads.is_open() {
                     return self.update_downloads(super::DownloadAction::Close);
+                } else if self.selection.in_sidebar() {
+                    return self.close_selection();
                 } else if self.catalog.pending.is_some() {
                     return self.update_catalog(super::CatalogAction::Cancel);
                 } else if self.job.is_some() {
                     return self.update(Message::Cancel);
                 } else if self.catalog.visible {
                     return self.update_catalog(super::CatalogAction::Back);
+                } else if self.review.is_some() && self.intake.is_none() {
+                    return self.update_catalog(super::CatalogAction::Browse);
                 }
             }
             Message::Screenshot(screenshot) => {

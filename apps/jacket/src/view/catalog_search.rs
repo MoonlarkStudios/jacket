@@ -314,10 +314,14 @@ fn song_row<'a>(
         p.colors.accent,
         p.colors.background,
     );
-    row![select_song, catalog_song_menu::view(app, &song.id)]
-        .spacing(8)
-        .align_y(Alignment::Center)
-        .into()
+    row![
+        select_song,
+        super::selection::toggle(app, SearchKind::Songs, &song.id),
+        catalog_song_menu::view(app, &song.id)
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)
+    .into()
 }
 
 fn album_card<'a>(app: &'a App, album: &'a Album, card_width: f32) -> Element<'a, Message> {
@@ -342,7 +346,17 @@ fn album_card<'a>(app: &'a App, album: &'a Album, card_width: f32) -> Element<'a
     ]
     .spacing(8)
     .width(Length::Fill);
-    let footer = container(text(detail).size(12).color(p.colors.text_muted)).padding(Padding {
+    let footer = container(
+        row![
+            text(detail)
+                .size(12)
+                .color(p.colors.text_muted)
+                .width(Length::Fill),
+            space().width(32).height(32)
+        ]
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding {
         left: CARD_TEXT_INSET,
         right: CARD_TEXT_INSET,
         bottom: CARD_TEXT_INSET,
@@ -361,6 +375,12 @@ fn album_card<'a>(app: &'a App, album: &'a Album, card_width: f32) -> Element<'a
         p.colors.accent,
         p.colors.background,
     );
+    // Sibling controls keep opening an album and selecting it separate for Tab and Enter.
+    let card: Element<'_, Message> = iced::widget::stack![
+        card,
+        super::selection::toggle(app, SearchKind::Albums, &album.id),
+    ]
+    .into();
     if let Some(url) = album
         .artwork_url
         .as_ref()
@@ -418,7 +438,7 @@ fn result_row<'a>(
     } else {
         app.catalog.media.cover(item.artwork_url())
     };
-    card(
+    let control = card(
         app,
         result_id(item.kind(), item.id()),
         text(title).size(if featured { 20 } else { 15 }),
@@ -430,7 +450,18 @@ fn result_row<'a>(
             featured_artwork_edge.unwrap_or(40.0),
         )),
         Action::OpenResult(item.kind(), item.id().into()),
-    )
+    );
+    if item.kind() == SearchKind::Albums {
+        row![
+            control,
+            super::selection::toggle(app, item.kind(), item.id())
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .into()
+    } else {
+        control
+    }
 }
 
 pub(super) fn thumbnail(

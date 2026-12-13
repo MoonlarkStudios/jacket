@@ -254,7 +254,12 @@ impl App {
         self.destination.queue_error = None;
         self.invalidate_album_scan();
         self.error = None;
-        self.close_location()
+        let save = if self.current_selected() {
+            self.save_picks()
+        } else {
+            Task::none()
+        };
+        Task::batch([save, self.close_location()])
     }
 
     fn pick_folder(&mut self, target: FolderTarget) -> Task<Message> {
@@ -295,6 +300,7 @@ impl App {
     }
 
     fn save_settings(&mut self) -> Task<Message> {
+        let save_standalone = self.needs_standalone_save();
         let Some(draft) = &mut self.settings_draft else {
             return Task::none();
         };
@@ -321,7 +327,7 @@ impl App {
                 }
                 review.preferences.destination = Some(self.defaults.review_location());
             }
-            if !self.example {
+            if !self.example && save_standalone {
                 snapshot = Some(review.draft());
             }
         }

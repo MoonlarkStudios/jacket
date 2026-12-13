@@ -42,6 +42,20 @@ pretending a download has already resolved them. Audio files, folders and ZIPs
 keep their distinct contents. Choosing no artwork suppresses the cover from the
 export presentation. Modal actions remain outside the scrolling content.
 
+## Collecting music
+
+The album page is the track editor. Songs open directly to their tags and
+cover. The action next to **Save to** always applies to the open item. **+**
+collects a result without leaving the page. **Add to selection** does the
+same from the editor. An edited one-off can join the selection with
+**Add & continue** when moving to another result.
+
+The **Selected** count in the header toggles a sidebar in wide windows or
+opens the compact selection. Both show an editable destination for each
+item. Changing a folder leaves every other destination alone. The queue
+action names the number of ready items when some need attention. Successful
+items move to Downloads and the user can continue browsing.
+
 ## Destinations and settings
 
 The review and preview share a **Save to** control. It shows the output path
