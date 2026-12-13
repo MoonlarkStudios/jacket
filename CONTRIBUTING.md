@@ -42,6 +42,7 @@ the app; the ordinary tests run without a display or live source account.
 | `mise run check:workspace` | Compile-check all native targets. |
 | `mise run lint:ci` | Validate GitHub Actions workflows and their embedded shell scripts. |
 | `mise run test:media` | Offline exports with FFmpeg and an independent Mutagen reader. |
+| `mise run bench:engine` | Measure release-mode planning, preview and cached folder export times offline. |
 | `mise run fmt` | Format native Rust code. |
 | `mise run snapshot` | Capture an isolated fictional review and quit; requires a display. |
 | `mise run qualify:ui` | Capture album, song, playlist and edge-case views across themes and sizes. |
@@ -52,6 +53,15 @@ the app; the ordinary tests run without a display or live source account.
 The first dependency fetch and runtime staging need network access. Native unit
 tests do not contact YouTube, access real browser databases or need an account.
 Media integration tests synthesize their own recordings.
+
+After `mise run fetch`, use `mise run bench:engine` to compare changes on the
+same machine. Keep the temporary filesystem and versions of FFmpeg and
+ffprobe consistent across runs. The benchmark reports median times after one
+warm-up for planning and previewing playlists with per-track artwork and
+exporting 12 cached three-minute AAC tracks with a shared cover.
+The export includes tagging, hashing and folder publication. Fixture
+generation and downloads are excluded. Lower times are better. These timings
+are for local comparisons and have no CI thresholds.
 
 Packaged Jacket builds use YouTube Music search. The catalog tools
 include the pinned Python libraries and use the bundled macOS interpreter or
