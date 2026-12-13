@@ -480,6 +480,15 @@ pub fn inspect_streaming(
 }
 
 fn inspection_command(tools: &Toolchain, input: &str, auth: &AuthOptions) -> Result<Command> {
+    // Keep the fields read by track_from_json and StreamingInspection, including
+    // their fallbacks. Full dumps spend the bounded output budget on formats,
+    // captions and descriptions that never enter a review.
+    const TRACK_JSON: &str = concat!(
+        "%(.{id,track,title,fulltitle,artist,artists,release_year,release_date,",
+        "webpage_url,original_url,album,album_artist,track_number,disc_number,",
+        "uploader,channel,duration,thumbnail,thumbnails,playlist_count,n_entries,playlist_title})j",
+    );
+
     let mut source =
         url::Url::parse(&validate_inspection_source_url(input)?).expect("validated source URL");
     let mut cmd = downloader(tools, auth)?;
@@ -492,9 +501,11 @@ fn inspection_command(tools: &Toolchain, input: &str, auth: &AuthOptions) -> Res
         cmd.arg("--no-playlist");
     }
     cmd.args([
-        "--dump-json",
+        "--simulate",
         "--skip-download",
         "--ignore-errors",
+        "--print",
+        TRACK_JSON,
         "--print",
         "playlist:PLAYLIST %(.{title,playlist_title,thumbnail,thumbnails,playlist_count})j",
         "--",
@@ -584,6 +595,71 @@ mod tests {
             "https://example.com/playlist?list=OLAK5uy_example",
         ] {
             assert_eq!(collection_mode(input), CollectionMode::Collection);
+        }
+    }
+
+    #[test]
+    fn projected_track_json_preserves_stream_updates_with_primary_and_fallback_fields() {
+        let tools = Toolchain {
+            yt_dlp: "yt-dlp".into(),
+            ffmpeg: "ffmpeg".into(),
+            ffprobe: "ffprobe".into(),
+            node: None,
+        };
+        let input = "https://www.youtube.com/playlist?list=PLmix";
+        let command = inspection_command(&tools, input, &AuthOptions::default()).unwrap();
+        let args: Vec<_> = command
+            .get_args()
+            .map(|arg| arg.to_str().unwrap())
+            .collect();
+        assert!(!args.contains(&"--dump-json"));
+        assert!(args.contains(&"--simulate"));
+        let templates: Vec<_> = args
+            .windows(2)
+            .filter(|pair| pair[0] == "--print")
+            .map(|pair| pair[1])
+            .collect();
+        assert_eq!(templates.len(), 2);
+        assert!(templates[1].starts_with("playlist:PLAYLIST "));
+        let fields: Vec<_> = templates[0]
+            .strip_prefix("%(.{")
+            .and_then(|template| template.strip_suffix("})j"))
+            .expect("a single JSON object per track")
+            .split(',')
+            .collect();
+        let mut full = StreamingInspection::new(input.into());
+        let mut projected = StreamingInspection::new(input.into());
+        for mut entry in [
+            json!({
+                "id":"abc", "fulltitle":"Title fallback", "artists":["One","Two"],
+                "release_date":"20231020", "channel":"Channel", "n_entries":3,
+                "original_url":"https://youtu.be/abc", "playlist_title":"Playlist",
+                "thumbnail":"https://i.ytimg.com/fallback.jpg", "formats":[{"ext":"m4a"}]
+            }),
+            json!({
+                "id":"abc", "title":"Video", "track":"Song\n東京", "artist":"Artist",
+                "album":"Album", "album_artist":"Band", "track_number":1, "disc_number":2,
+                "release_year":2025, "uploader":"Uploader", "duration":90.5, "playlist_count":4,
+                "webpage_url":"https://music.youtube.com/watch?v=abc",
+                "thumbnails":[{"url":"https://i.ytimg.com/cover.jpg","width":300,"height":300}]
+            }),
+            json!({"id":"xyz","title":"Video title only"}),
+        ] {
+            let expected = full
+                .read_line(&serde_json::to_vec(&entry).unwrap())
+                .unwrap();
+            entry
+                .as_object_mut()
+                .unwrap()
+                .retain(|key, _| fields.contains(&key.as_str()));
+            assert!(entry.get("formats").is_none());
+            let update = projected
+                .read_line(&serde_json::to_vec(&entry).unwrap())
+                .unwrap();
+            assert_eq!(
+                serde_json::to_value(update).unwrap(),
+                serde_json::to_value(expected).unwrap()
+            );
         }
     }
 
