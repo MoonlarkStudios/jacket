@@ -39,8 +39,22 @@ fn stop_process_tree(pid: u32) {
     }
 }
 
-fn stop_and_reap(child: &mut Child) -> std::io::Result<ExitStatus> {
+fn stop_and_reap(child: &mut Child, readers: &AtomicU8) -> std::io::Result<ExitStatus> {
     stop_process_tree(child.id());
+    // A group signal can race a tool forking a helper just as it writes its
+    // first line. If a pipe is still open, signal again before reaping the
+    // leader, while its PID still identifies this group. Bound the retries
+    // because an output callback can also keep a reader busy.
+    #[cfg(unix)]
+    for delay_ms in [1, 4, 16, 64] {
+        if readers.load(Ordering::Relaxed) == 0 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(delay_ms));
+        stop_process_tree(child.id());
+    }
+    #[cfg(not(unix))]
+    let _ = readers;
     let _ = child.kill();
     child.wait()
 }
@@ -315,7 +329,7 @@ fn run_with_stdout<T: Send>(
         // Stop the tool before the scope joins a partially started pair of
         // readers. Start stderr first so a setup failure cannot emit updates.
         let mut reader_failed = |_: &std::io::Error| {
-            let _ = stop_and_reap(&mut child);
+            let _ = stop_and_reap(&mut child, &readers);
         };
         let err_reader = thread::Builder::new()
             .spawn_scoped(scope, || {
@@ -341,7 +355,7 @@ fn run_with_stdout<T: Send>(
             status,
             Err(EngineError::Cancelled | EngineError::Invalid(_))
         ) {
-            stop_and_reap(&mut child)?;
+            stop_and_reap(&mut child, &readers)?;
         }
         let stdout = out_reader
             .join()
