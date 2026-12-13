@@ -1,4 +1,8 @@
 //! Durable download recipes and receipts, independent of the editable draft.
+mod storage;
+
+pub use storage::{RetainedId, RetainedJob};
+
 use crate::desktop::PublishedExport;
 use crate::recovery::{self, Recovery};
 use crate::reviews::CompletionIdentity;
@@ -9,6 +13,13 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
 };
+
+#[derive(Clone, Copy)]
+enum Removal {
+    Entry,
+    History,
+    Unfinished,
+}
 
 #[derive(Clone, Debug)]
 pub struct Download {
@@ -33,6 +44,13 @@ impl Download {
     pub fn retryable(&self) -> bool {
         !self.waiting() && !self.saved() && self.recipe.plan.auth.managed_session.is_none()
     }
+}
+
+/// Only explicit corrections replace settings on a durable download.
+#[derive(Clone, Debug, Default)]
+pub struct RetryChanges {
+    pub destination: Option<PathBuf>,
+    pub access: Option<audio_engine::AuthOptions>,
 }
 
 pub struct SelectedDownload {
@@ -233,7 +251,29 @@ impl Desktop {
         )
     }
 
+    pub fn cancel_waiting_download(&self, id: &str) -> Result<Download, String> {
+        let active = self
+            .download_claim()
+            .lock()
+            .map_err(|_| "Downloads is unavailable.")?;
+        let path = self.download_path(id)?;
+        let mut item = load(&path).ok_or("This download is no longer available.")?;
+        if active.as_deref() == Some(id) || !item.waiting() {
+            return Err("This download is no longer waiting.".into());
+        }
+        item.recipe.progress.stage = "cancelled".into();
+        item.recipe.error = None;
+        item.recipe
+            .save_checkpoint(&path)
+            .map_err(|error| error.to_string())?;
+        Ok(item)
+    }
+
     pub fn retry_download(&self, id: &str) -> Result<Download, String> {
+        self.retry_with_changes(id, RetryChanges::default())
+    }
+
+    pub fn retry_with_changes(&self, id: &str, changes: RetryChanges) -> Result<Download, String> {
         let active = self
             .download_claim()
             .lock()
@@ -243,21 +283,49 @@ impl Desktop {
         }
         let path = self.download_path(id)?;
         let mut item = load(&path).ok_or("This download is no longer available.")?;
-        if item.waiting() {
-            return Ok(item);
+        if item.saved() || item.waiting() {
+            return Err("Only stopped downloads can be retried.".into());
+        }
+        if let Some(access) = changes.access {
+            if access.managed_session.is_some() {
+                return Err("Choose public access or an active browser profile.".into());
+            }
+            item.recipe.plan.auth = access;
         }
         if !item.retryable() {
-            return Err("This download can’t be retried. For a connected session, reconnect it and queue a new review.".into());
+            return Err("Choose current access before retrying this download.".into());
+        }
+        if let Some(destination) = changes.destination {
+            item.recipe.output_path = destination
+                .to_str()
+                .ok_or("The destination needs a Unicode path.")?
+                .to_owned();
+            // A one-time destination exports the selected tracks independently
+            // of album matching. Keep the original track metadata and job ID.
+            item.recipe.music_root = None;
+            item.recipe.music_album_stems = None;
+            Self::export_paths(&item.recipe)?;
+            if !destination.parent().is_some_and(crate::can_write_directory) {
+                return Err("Jacket can’t save in this folder. Choose another folder.".into());
+            }
         }
         item.recipe.progress.stage = "retry-queued".into();
         item.recipe.error = None;
-        item.recipe
-            .save_checkpoint(&path)
-            .map_err(|error| error.to_string())?;
+        // Replace the entire baseline atomically, fencing old progress checkpoints.
+        item.recipe.save(&path).map_err(|error| error.to_string())?;
         Ok(item)
     }
 
     pub fn remove_download(&self, id: &str) -> Result<(), String> {
+        self.remove_entry(id, Removal::Entry)
+    }
+
+    /// A history action must never discard recovery data or a new retry.
+    pub fn clear_saved_download(&self, id: &str) -> Result<(), String> {
+        self.remove_entry(id, Removal::History)
+    }
+
+    fn remove_entry(&self, id: &str, removal: Removal) -> Result<(), String> {
         let active = self
             .download_claim()
             .lock()
@@ -266,17 +334,34 @@ impl Desktop {
             return Err("Cancel this active download before removing it.".into());
         }
         let path = self.download_path(id)?;
-        if !path.exists() {
+        if !path.try_exists().map_err(|error| error.to_string())? {
             return Ok(());
         }
-        if let Some(identity) = load(&path).and_then(|item| item.recipe.review_identity) {
+        let item = load(&path).ok_or("This download is no longer available.")?;
+        let changed = match removal {
+            Removal::Entry => false,
+            Removal::History => !item.saved(),
+            Removal::Unfinished => item.saved() || item.waiting(),
+        };
+        if changed {
+            return Err("This download changed. Check Downloads and try again.".into());
+        }
+        if let Some(identity) = item.recipe.review_identity {
             self.retire_queued_review(&identity)?;
         }
         check_directory(&self.download_cache_root())?;
         let cache = recovery::job_directory(&self.download_cache_root(), id)
             .map_err(|error| error.to_string())?;
-        remove_dir(&cache)
-            .and_then(|()| remove_dir(&path))
+        if matches!(removal, Removal::History) {
+            if cache.try_exists().map_err(|error| error.to_string())? {
+                return Err(
+                    "Remove leftover temporary files in Storage before clearing this entry.".into(),
+                );
+            }
+        } else {
+            remove_dir(&cache).map_err(|error| error.to_string())?;
+        }
+        remove_dir(&path)
             .and_then(|()| crate::reviews::sync_directory(&self.downloads_root()))
             .map_err(|error| error.to_string())
     }
@@ -612,6 +697,163 @@ mod tests {
         assert!(service.pending_export().is_none());
     }
 
+    fn failed(service: &Desktop, root: &Path) -> Recovery {
+        let mut record = queue(service, &song("Edited title"), root.join("Old name")).recipe;
+        record.progress.stage = "failed".into();
+        record.error = Some("Unavailable drive".into());
+        record
+            .save_checkpoint(&service.download_path(&record.job_id).unwrap())
+            .unwrap();
+        record
+    }
+
+    #[test]
+    fn corrected_retry_is_atomic_preserves_edits_and_fences_stale_checkpoints() {
+        let root = tempfile::tempdir().unwrap();
+        let service = desktop(root.path());
+        let mut record = failed(&service, root.path());
+        let job_id = record.job_id.clone();
+        let id = &job_id;
+        let dir = service.download_path(id).unwrap();
+        record.plan.auth.managed_session = Some("old-session".into());
+        record.save(&dir).unwrap();
+        assert!(service.retry_download(id).is_err());
+        let repair = |destination| RetryChanges {
+            destination: Some(destination),
+            access: Some(AuthOptions::default()),
+        };
+        assert!(service
+            .retry_with_changes(id, repair(root.path().join("missing/Song")))
+            .is_err());
+        let still_failed = load(&dir).unwrap();
+        assert_eq!(still_failed.recipe.error, record.error);
+        assert_eq!(still_failed.recipe.output_path, record.output_path);
+        assert!(still_failed.recipe.plan.auth.managed_session.is_some());
+        let new_path = root.path().join("Recovered");
+        let retry = service
+            .retry_with_changes(id, repair(new_path.clone()))
+            .unwrap();
+        assert!(retry.waiting());
+        record.save_checkpoint(&dir).unwrap();
+        drop(service);
+        let service = desktop(root.path());
+        let restored = service.downloads().unwrap().pop().unwrap();
+        assert!(restored.waiting() && restored.recipe.error.is_none());
+        assert_eq!(restored.recipe.review_identity, record.review_identity);
+        assert_eq!(restored.recipe.job_id, *id);
+        assert_eq!(restored.recipe.output_path, new_path.to_string_lossy());
+        assert_eq!(
+            restored.recipe.plan.tracks[0].metadata.title,
+            "Edited title"
+        );
+        assert!(restored.recipe.plan.auth.managed_session.is_none());
+        assert!(service.retry_download(id).is_err());
+    }
+
+    #[test]
+    fn retry_in_a_different_folder_leaves_the_library_and_other_jobs_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let service = desktop(root.path());
+        let library = root.path().join("Music");
+        fs::create_dir(&library).unwrap();
+        let mut records = Vec::new();
+        for title in ["One", "Two"] {
+            let review = song(title);
+            let destination = OrganizedOutput::new(library.clone(), library.join(title)).unwrap();
+            let mut recipe = service
+                .queue_download(
+                    review.plan(AuthOptions::default()).unwrap(),
+                    DownloadDestination::Organized(destination),
+                    review.identity(),
+                )
+                .unwrap()
+                .recipe;
+            recipe.progress.stage = "failed".into();
+            recipe
+                .save_checkpoint(&service.download_path(&recipe.job_id).unwrap())
+                .unwrap();
+            records.push(recipe);
+        }
+        let replacement = root.path().join("Alternate");
+        let retry = service
+            .retry_with_changes(
+                &records[0].job_id,
+                RetryChanges {
+                    destination: Some(replacement.clone()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(!retry.recipe.uses_music_folder());
+        assert_eq!(retry.recipe.output_path, replacement.to_string_lossy());
+        let other = load(&service.download_path(&records[1].job_id).unwrap()).unwrap();
+        assert!(other.recipe.uses_music_folder());
+        assert_eq!(other.recipe.output_path, records[1].output_path);
+        assert!(other.retryable());
+    }
+
+    #[test]
+    fn storage_rechecks_the_claim_and_waiting_state_before_removal() {
+        let root = tempfile::tempdir().unwrap();
+        let service = desktop(root.path());
+        let record = failed(&service, root.path());
+        let id = &record.job_id;
+        let entry = RetainedId::Download(id.clone());
+        let cache = service.download_cache_root().join(id);
+        fs::create_dir_all(&cache).unwrap();
+        fs::write(cache.join("sample.mp3"), [1; 500]).unwrap();
+        let size = service.retained_jobs().unwrap()[0].bytes;
+        assert!(size > 500);
+        assert!(service.clear_saved_download(id).is_err());
+        *service.download_claim().lock().unwrap() = Some(id.clone());
+        assert!(service.retained_jobs().unwrap().is_empty());
+        assert!(service.delete_retained(&entry).is_err());
+        *service.download_claim().lock().unwrap() = None;
+        service.retry_download(id).unwrap();
+        assert!(service.delete_retained(&entry).is_err());
+        assert!(cache.join("sample.mp3").exists());
+        assert!(service.retained_jobs().unwrap().is_empty());
+        let stopped = service.cancel_waiting_download(id).unwrap();
+        assert!(stopped.retryable());
+        assert!(service.start_download(id).is_err());
+        assert_eq!(service.retained_jobs().unwrap().len(), 1);
+        assert!(service.retry_download(id).unwrap().waiting());
+    }
+
+    #[test]
+    fn storage_includes_dismissed_jobs_without_touching_outputs_or_following_links() {
+        let root = tempfile::tempdir().unwrap();
+        let service = desktop(root.path());
+        let record = failed(&service, root.path());
+        let cache = service.download_cache_root().join(&record.job_id);
+        fs::create_dir_all(&cache).unwrap();
+        let archive = root.path().join("Music.zip");
+        fs::write(&archive, [1; 50000]).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&archive, cache.join("external")).unwrap();
+        let legacy = service.jobs_root().join("legacy");
+        let mut previous = Recovery::new(
+            "legacy".into(),
+            record.plan.clone(),
+            archive.to_string_lossy().into(),
+        );
+        previous.save(&legacy).unwrap();
+        service.dismiss_recovery("legacy").unwrap();
+        let entries = service.retained_jobs().unwrap();
+        assert_eq!(entries.len(), 2);
+        assert!(entries.iter().all(|entry| entry.bytes < 50000));
+        let legacy_id = RetainedId::Legacy("legacy".into());
+        let lease = service.recovery_lease().unwrap();
+        assert!(service.delete_retained(&legacy_id).is_err());
+        drop(lease);
+        for entry in entries {
+            service.delete_retained(&entry.id).unwrap();
+        }
+        assert!(!cache.exists() && !legacy.exists());
+        assert!(service.downloads().unwrap().is_empty());
+        assert_eq!(fs::metadata(archive).unwrap().len(), 50000);
+    }
+
     #[test]
     fn saved_downloads_survive_restart_and_removal_preserves_the_output() {
         let root = tempfile::tempdir().unwrap();
@@ -646,7 +888,15 @@ mod tests {
         assert!(fallback.saved());
         assert!(!fallback.retryable() && !fallback.can_reveal);
         assert!(service.start_download(&id).is_err());
-        service.remove_download(&id).unwrap();
+        let leftover = service.download_cache_root().join(&id);
+        fs::create_dir_all(&leftover).unwrap();
+        assert!(service.clear_saved_download(&id).is_err());
+        service
+            .delete_retained(&RetainedId::Leftover(id.clone()))
+            .unwrap();
+        assert!(!leftover.exists());
+        assert!(service.downloads().unwrap()[0].saved());
+        service.clear_saved_download(&id).unwrap();
         assert!(service.downloads().unwrap().is_empty());
         assert_eq!(fs::read(path).unwrap(), b"output");
     }

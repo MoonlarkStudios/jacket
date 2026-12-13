@@ -16,7 +16,9 @@ and queue entries. Example mode disables downloads.
 | [Optional music library](native-library-dark.png) | Jacket Dark | 600 × 600 |
 | [One-time destination](native-location-light.png) | Jacket Light | 600 × 600 |
 | [Export preview and filenames](native-export-preview-dark.png) | Jacket Dark | 1180 × 800 |
-| [Downloads and retry controls](native-downloads-mocha.png) | Catppuccin Mocha | 1180 × 800 |
+| [Download progress and recovery](native-downloads-mocha.png) | Catppuccin Mocha | 1180 × 800 |
+| [Retry options](native-retry-light.png) | Jacket Light | 600 × 600 |
+| [Temporary files](native-storage-dark.png) | Jacket Dark | 600 × 600 |
 
 The earlier [before-and-after comparison](native-workspace-comparison.jpg) shows search,
 album review, and Downloads. The original screens are on the left.

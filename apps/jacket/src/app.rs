@@ -26,7 +26,9 @@ pub use catalog::{
 pub use catalog_media::Thumbnail;
 pub use download_settings::{FolderTarget, SettingsAction};
 pub use downloads::DownloadAction;
-pub(crate) use downloads::{DownloadSurface, DOWNLOADS_LIST_ID, DOWNLOADS_PANEL_ID};
+pub(crate) use downloads::{
+    Cleanup, DownloadSurface, Group as DownloadGroup, DOWNLOADS_LIST_ID, DOWNLOADS_PANEL_ID,
+};
 pub(crate) use focus::CATALOG_SCROLL_ID;
 pub use intake::SourceKind;
 pub use jacket_core::DefaultLocation;

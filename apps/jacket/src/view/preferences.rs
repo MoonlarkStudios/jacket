@@ -6,7 +6,6 @@ use crate::style;
 use crate::theme::{Colors, Preset, Selection};
 use iced::widget::{button, checkbox, column, container, pick_list, row, rule, space, text};
 use iced::{Alignment, Border, Element, Length};
-use jacket_core::SourceLink;
 use jacket_desktop::downloader_updates::Mode;
 
 pub fn appearance(app: &App) -> Element<'_, Message> {
@@ -326,7 +325,7 @@ fn access(app: &App) -> Element<'_, Message> {
             ),
         ]
         .spacing(8);
-        if active && SourceLink::parse(&app.url).is_ok() {
+        if active && app.access_target().is_ok() {
             actions = actions.push(components::action(
                 presentation,
                 "test-access",

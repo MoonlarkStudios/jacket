@@ -61,6 +61,10 @@ pub fn valid_job_id(id: &str) -> bool {
 }
 
 impl Recovery {
+    pub(crate) fn age(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(timestamp().saturating_sub(self.updated_at))
+    }
+
     pub fn uses_music_folder(&self) -> bool {
         self.music_root.is_some()
     }
