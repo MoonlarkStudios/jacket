@@ -2,10 +2,10 @@ use crate::{EngineError, Result};
 use std::{
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
-    process::{ChildStdout, Command, Stdio},
+    process::{Child, ChildStdout, Command, ExitStatus, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU8, Ordering},
+        Arc, Condvar, Mutex,
     },
     thread,
     time::{Duration, Instant},
@@ -17,7 +17,8 @@ pub struct Cancellation(Arc<CancellationState>);
 #[derive(Debug, Default)]
 struct CancellationState {
     cancelled: AtomicBool,
-    process: Mutex<Option<u32>>,
+    lock: Mutex<()>,
+    changed: Condvar,
 }
 
 fn stop_process_tree(pid: u32) {
@@ -38,24 +39,39 @@ fn stop_process_tree(pid: u32) {
     }
 }
 
-struct RunningProcess<'a>(&'a Cancellation);
-
-impl Drop for RunningProcess<'_> {
-    fn drop(&mut self) {
-        if let Ok(mut process) = self.0 .0.process.lock() {
-            *process = None;
+fn stop_and_reap(child: &mut Child, readers: &AtomicU8) -> std::io::Result<ExitStatus> {
+    stop_process_tree(child.id());
+    // A group signal can race a tool forking a helper just as it writes its
+    // first line. If a pipe is still open, signal again before reaping the
+    // leader, while its PID still identifies this group. Bound the retries
+    // because an output callback can also keep a reader busy.
+    #[cfg(unix)]
+    for delay_ms in [1, 4, 16, 64] {
+        if readers.load(Ordering::Relaxed) == 0 {
+            break;
         }
+        thread::sleep(Duration::from_millis(delay_ms));
+        stop_process_tree(child.id());
+    }
+    #[cfg(not(unix))]
+    let _ = readers;
+    let _ = child.kill();
+    child.wait()
+}
+
+impl CancellationState {
+    fn wake(&self) {
+        // Pair notification with the waiter's condition check so a change
+        // between checking the atomics and sleeping cannot be missed.
+        let _guard = self.lock.lock();
+        self.changed.notify_all();
     }
 }
 
 impl Cancellation {
     pub fn cancel(&self) {
         self.0.cancelled.store(true, Ordering::Relaxed);
-        if let Ok(process) = self.0.process.lock() {
-            if let Some(pid) = *process {
-                stop_process_tree(pid);
-            }
-        }
+        self.0.wake();
     }
     pub fn check(&self) -> Result<()> {
         if self.0.cancelled.load(Ordering::Relaxed) {
@@ -217,6 +233,56 @@ pub fn run_lines(
     })
 }
 
+// Wake the process owner even when the streaming callback unwinds.
+struct Reader<'a> {
+    active: &'a AtomicU8,
+    state: &'a CancellationState,
+}
+
+impl Drop for Reader<'_> {
+    fn drop(&mut self) {
+        if self.active.fetch_sub(1, Ordering::Relaxed) == 1 {
+            self.state.wake();
+        }
+    }
+}
+
+fn wait_for_tool(
+    child: &mut Child,
+    cancel: &Cancellation,
+    timeout: Duration,
+    readers: &AtomicU8,
+) -> Result<ExitStatus> {
+    let started = Instant::now();
+    let mut retry = Duration::from_millis(1);
+    let unavailable = || EngineError::Invalid("Tool supervision is unavailable.".into());
+    let mut guard = cancel.0.lock.lock().map_err(|_| unavailable())?;
+    loop {
+        cancel.check()?;
+        let mut remaining = timeout.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            return Err(EngineError::Invalid(
+                "Audio tool timed out; retry this item.".into(),
+            ));
+        }
+        // Keep the leader unreaped while descendants can still hold either pipe.
+        // Its process group stays safe to signal on timeout or cancellation.
+        if readers.load(Ordering::Relaxed) == 0 {
+            if let Some(status) = child.try_wait()? {
+                return Ok(status);
+            }
+            // Both pipes can close before exit. Avoid a blocking wait in that case.
+            remaining = remaining.min(retry);
+            retry = (retry * 2).min(Duration::from_millis(100));
+        }
+        (guard, _) = cancel
+            .0
+            .changed
+            .wait_timeout(guard, remaining)
+            .map_err(|_| unavailable())?;
+    }
+}
+
 fn run_with_stdout<T: Send>(
     command: &mut Command,
     cancel: &Cancellation,
@@ -256,48 +322,48 @@ fn run_with_stdout<T: Send>(
     };
     #[cfg(not(target_os = "linux"))]
     let mut child = command.spawn()?;
-    let _registration = RunningProcess(cancel);
-    if let Ok(mut process) = cancel.0.process.lock() {
-        *process = Some(child.id());
-        if cancel.check().is_err() {
-            stop_process_tree(child.id());
-        }
-    }
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
+    let readers = AtomicU8::new(2);
     thread::scope(|scope| {
-        let out_reader = scope.spawn(move || read_stdout(stdout));
-        let err_reader = scope.spawn(move || capture(stderr));
-        let started = Instant::now();
-        let mut interrupted = None;
-        let status = loop {
-            if let Err(error) = cancel.check() {
-                interrupted = Some(error);
-            }
-            if started.elapsed() > timeout {
-                interrupted = Some(EngineError::Invalid(
-                    "Audio tool timed out; retry this item.".into(),
-                ));
-            }
-            if interrupted.is_some() {
-                stop_process_tree(child.id());
-                let _ = child.kill();
-                break child.wait()?;
-            }
-            if let Some(status) = child.try_wait()? {
-                break status;
-            }
-            thread::sleep(Duration::from_millis(100));
+        // Stop the tool before the scope joins a partially started pair of
+        // readers. Start stderr first so a setup failure cannot emit updates.
+        let mut reader_failed = |_: &std::io::Error| {
+            let _ = stop_and_reap(&mut child, &readers);
         };
+        let err_reader = thread::Builder::new()
+            .spawn_scoped(scope, || {
+                let _reader = Reader {
+                    active: &readers,
+                    state: &cancel.0,
+                };
+                capture(stderr)
+            })
+            .inspect_err(&mut reader_failed)?;
+        let out_reader = thread::Builder::new()
+            .spawn_scoped(scope, || {
+                let _reader = Reader {
+                    active: &readers,
+                    state: &cancel.0,
+                };
+                read_stdout(stdout)
+            })
+            .inspect_err(reader_failed)?;
+        let status = wait_for_tool(&mut child, cancel, timeout, &readers);
+        // A failed try_wait can mean the PID no longer belongs to this child.
+        if matches!(
+            status,
+            Err(EngineError::Cancelled | EngineError::Invalid(_))
+        ) {
+            stop_and_reap(&mut child, &readers)?;
+        }
         let stdout = out_reader
             .join()
             .map_err(|_| EngineError::Invalid("Output reader stopped".into()))?;
         let stderr = err_reader
             .join()
             .map_err(|_| EngineError::Invalid("Error reader stopped".into()))??;
-        if let Some(error) = interrupted {
-            return Err(error);
-        }
+        let status = status?;
         cancel.check()?;
         // yt-dlp can fall back to guest access after warning about a rotated
         // session. An explicitly authenticated operation must fail closed.
@@ -503,5 +569,68 @@ mod tests {
             Err(EngineError::Cancelled)
         ));
         assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn cancellation_wakes_every_tool_sharing_the_token() {
+        let cancel = Cancellation::default();
+        let (ready, started) = std::sync::mpsc::sync_channel(2);
+        thread::scope(|scope| {
+            let workers = [0, 1].map(|_| {
+                scope.spawn(|| {
+                    run_lines(
+                        Command::new("sh").args(["-c", "echo ready; sleep 5"]),
+                        &cancel,
+                        Duration::from_secs(4),
+                        |_| {
+                            ready.send(()).unwrap();
+                            Ok(())
+                        },
+                    )
+                })
+            });
+            for _ in &workers {
+                started.recv_timeout(Duration::from_secs(3)).unwrap();
+            }
+            let cancelled = Instant::now();
+            cancel.cancel();
+            for worker in workers {
+                assert!(matches!(
+                    worker.join().unwrap(),
+                    Err(EngineError::Cancelled)
+                ));
+            }
+            assert!(cancelled.elapsed() < Duration::from_secs(3));
+        });
+    }
+
+    #[test]
+    fn timeout_still_applies_after_the_leader_exits_or_closes_both_pipes() {
+        for script in ["sleep 5 & exit 0", "exec >/dev/null 2>&1; sleep 5"] {
+            let started = Instant::now();
+            let outcome = run(
+                Command::new("sh").args(["-c", script]),
+                &Cancellation::default(),
+                Duration::from_millis(250),
+            );
+            assert!(
+                matches!(outcome, Err(EngineError::Invalid(message)) if message.contains("timed out")),
+                "{script}"
+            );
+            assert!(started.elapsed() < Duration::from_secs(3), "{script}");
+        }
+    }
+
+    #[test]
+    fn closing_both_pipes_before_exit_preserves_the_final_status() {
+        let outcome = run(
+            Command::new("sh").args([
+                "-c",
+                "echo failed >&2; exec >/dev/null 2>&1; sleep 0.05; exit 1",
+            ]),
+            &Cancellation::default(),
+            Duration::from_secs(3),
+        );
+        assert!(matches!(outcome, Err(EngineError::Tool(message)) if message == "failed"));
     }
 }
