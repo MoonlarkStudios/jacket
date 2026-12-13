@@ -6,6 +6,7 @@ use crate::{
     tagging::{embedded_metadata, finish_tags, metadata_warnings, supports_embedded_artwork},
     EngineError, OrganizedOutput, Result,
 };
+use reqwest::blocking::Client;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -124,6 +125,7 @@ fn target(codec: &str, format: AudioFormat) -> Result<(&'static str, bool)> {
 #[derive(Default)]
 struct TrackNamer {
     names: std::collections::HashSet<String>,
+    has_artwork: bool,
 }
 
 impl TrackNamer {
@@ -159,6 +161,22 @@ impl TrackNamer {
             duplicate += 1;
         }
         format!("{unique_stem}.{extension}")
+    }
+
+    /// List each sidecar once, but return its path for every track that uses it.
+    fn artwork_path(
+        &mut self,
+        plan: &ExportPlan,
+        index: usize,
+        add_file: impl FnOnce(String),
+    ) -> Option<String> {
+        let path = planned_artwork_path(plan, index)?;
+        // Per-track paths are unique by occurrence, even for repeated images.
+        if !self.has_artwork || matches!(plan.artwork_mode, ArtworkMode::PerTrack) {
+            add_file(path.clone());
+            self.has_artwork = true;
+        }
+        Some(path)
     }
 }
 
@@ -222,12 +240,7 @@ pub fn preview_export(plan: &ExportPlan) -> Result<ExportPreview> {
     for (index, track) in plan.tracks.iter().enumerate() {
         let relative_path = namer.filename(plan, index, extension);
         files.push(relative_path.clone());
-        let artwork_path = planned_artwork_path(plan, index);
-        if let Some(path) = &artwork_path {
-            if !files.contains(path) {
-                files.push(path.clone());
-            }
-        }
+        let artwork_path = namer.artwork_path(plan, index, |path| files.push(path));
         tracks.push(ExportPreviewTrack {
             relative_path,
             metadata: track.metadata.clone(),
@@ -250,7 +263,7 @@ pub fn preview_export(plan: &ExportPlan) -> Result<ExportPreview> {
             AudioFormat::Preserve => "Artwork is embedded when available and supported. WAV cannot embed artwork, and audio file output does not save a separate image. Choose MP3/M4A or a music folder to keep the cover.".into(),
             _ => "Artwork is embedded when available. Audio file output saves no separate image, playlist, or manifest.".into(),
         });
-    } else if tracks.iter().any(|track| track.artwork_path.is_some()) {
+    } else if namer.has_artwork {
         warnings.push("Artwork is included when available. Embedding depends on the output container; WAV keeps the image as a separate file.".into());
     }
     Ok(ExportPreview {
@@ -510,7 +523,26 @@ fn acquire(
     Ok(AcquiredAudio { path, codec })
 }
 
-fn artwork(tools: &Toolchain, source: &str, dir: &Path, cancel: &Cancellation) -> Result<PathBuf> {
+fn artwork_client() -> reqwest::Result<Client> {
+    Client::builder()
+        .timeout(Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 5 || !valid_artwork_url(attempt.url().as_str()) {
+                attempt.stop()
+            } else {
+                attempt.follow()
+            }
+        }))
+        .build()
+}
+
+fn artwork(
+    tools: &Toolchain,
+    source: &str,
+    dir: &Path,
+    client: &mut Option<Client>,
+    cancel: &Cancellation,
+) -> Result<PathBuf> {
     if !valid_artwork_url(source) {
         return Err(EngineError::Invalid(
             "Artwork must be an image from a supported source.".into(),
@@ -522,16 +554,10 @@ fn artwork(tools: &Toolchain, source: &str, dir: &Path, cancel: &Cancellation) -
     if complete_jpeg(&output) {
         return Ok(output);
     }
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            if attempt.previous().len() >= 5 || !valid_artwork_url(attempt.url().as_str()) {
-                attempt.stop()
-            } else {
-                attempt.follow()
-            }
-        }))
-        .build()?;
+    let client = match client {
+        Some(client) => client,
+        None => client.insert(artwork_client()?),
+    };
     let response = client.get(source).send()?.error_for_status()?;
     let mut bytes = Vec::new();
     response
@@ -1434,6 +1460,8 @@ fn prepare_bundle<'scope>(
     let total = plan.tracks.len();
     let bundle = workdir.join("bundle");
     fs::create_dir_all(&bundle)?;
+    let images = workdir.join("images");
+    let mut client = None;
     let mut files = Vec::new();
     let mut namer = TrackNamer::default();
     let mut tracks = Vec::new();
@@ -1527,7 +1555,7 @@ fn prepare_bundle<'scope>(
                 }
             }
         } else if let Some(url) = chosen_artwork {
-            match artwork(tools, url, &workdir.join("images"), cancel) {
+            match artwork(tools, url, &images, &mut client, cancel) {
                 Ok(path) => Some(path),
                 Err(EngineError::Cancelled) => return Err(EngineError::Cancelled),
                 Err(_) => {
@@ -1566,10 +1594,8 @@ fn prepare_bundle<'scope>(
                     format!("Artwork for {} is included as a separate image; embedding in {ext} is not implemented.", track.metadata.title)
                 });
             }
-            planned_artwork_path(plan, index).inspect(|relative| {
-                if !files.iter().any(|(name, _)| name == relative) {
-                    files.push((relative.clone(), cover.clone()));
-                }
+            namer.artwork_path(plan, index, |relative| {
+                files.push((relative, cover.clone()))
             })
         } else {
             None
@@ -1698,12 +1724,51 @@ mod tests {
         assert_eq!(preview.tracks[0].metadata.album, "Reviewed album");
         assert!(!preview.tracks[0].extension_provisional);
         assert_eq!(preview.tracks[0].artwork_path.as_deref(), Some("cover.jpg"));
+        assert_eq!(preview.tracks[1].artwork_path.as_deref(), Some("cover.jpg"));
         assert_eq!(
-            preview.files.iter().filter(|p| *p == "cover.jpg").count(),
-            1
+            preview.files,
+            [
+                "07 - Björk _ Live.mp3",
+                "cover.jpg",
+                "07 - Björk _ Live (2).mp3",
+                "manifest.json",
+                "playlist.m3u",
+            ]
         );
-        assert!(preview.files.contains(&"playlist.m3u".into()));
         assert_eq!(plan.tracks[0].source_metadata.title, "Original");
+    }
+
+    #[test]
+    fn per_track_preview_keeps_occurrence_numbers_across_missing_and_repeated_artwork() {
+        let mut plan = fixture_plan();
+        plan.mode = CollectionMode::Collection;
+        plan.artwork_mode = ArtworkMode::PerTrack;
+        plan.shared_artwork_asset = None;
+        plan.tracks[0].artwork_url = Some("https://i.ytimg.com/vi/fixture/cover.jpg".into());
+        plan.tracks.push(plan.tracks[0].clone());
+
+        let preview = preview_export(&plan).unwrap();
+        assert_eq!(
+            preview.files,
+            [
+                "01 - Björk _ Live.mp3",
+                "artwork/01.jpg",
+                "02 - Björk _ Live.mp3",
+                "03 - Björk _ Live.mp3",
+                "artwork/03.jpg",
+                "manifest.json",
+                "playlist.m3u",
+            ]
+        );
+        assert_eq!(
+            preview.tracks[0].artwork_path.as_deref(),
+            Some("artwork/01.jpg")
+        );
+        assert!(preview.tracks[1].artwork_path.is_none());
+        assert_eq!(
+            preview.tracks[2].artwork_path.as_deref(),
+            Some("artwork/03.jpg")
+        );
     }
 
     #[test]
@@ -2129,6 +2194,40 @@ mod tests {
                 format!("{expected_width},{expected_height}")
             );
         }
+    }
+
+    #[test]
+    fn cached_artwork_needs_no_http_client_and_respects_cancellation() {
+        let dir = tempfile::tempdir().expect("image cache");
+        let tools = Toolchain {
+            yt_dlp: dir.path().join("unused-downloader"),
+            ffmpeg: dir.path().join("unused-converter"),
+            ffprobe: dir.path().join("unused-probe"),
+            node: None,
+        };
+        let source = "https://i.ytimg.com/vi/fixture/cover.jpg";
+        let path = artwork_cache_path(dir.path(), source);
+        fs::write(&path, b"\xff\xd8image\xff\xd9").expect("cached image");
+
+        let mut client = None;
+        let cached = artwork(
+            &tools,
+            source,
+            dir.path(),
+            &mut client,
+            &Cancellation::default(),
+        )
+        .expect("cached artwork");
+        assert_eq!(cached, path);
+        assert!(client.is_none());
+
+        let cancel = Cancellation::default();
+        cancel.cancel();
+        assert!(matches!(
+            artwork(&tools, source, dir.path(), &mut client, &cancel),
+            Err(EngineError::Cancelled)
+        ));
+        assert!(client.is_none());
     }
 
     #[test]

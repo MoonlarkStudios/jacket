@@ -309,18 +309,25 @@ impl Review {
     /// per-track values. Shared album values only override nonblank fields.
     pub fn effective_metadata(&self, index: usize) -> Option<Metadata> {
         let mut metadata = self.inspection.tracks.get(index)?.metadata.clone();
-        if self.preferences.mode == CollectionMode::Album {
-            if !self.preferences.album_title.trim().is_empty() {
-                metadata.album = self.preferences.album_title.trim().into();
-            }
-            if !self.preferences.album_artist.trim().is_empty() {
-                metadata.album_artist = self.preferences.album_artist.trim().into();
-            }
-            if let Some(year) = self.preferences.year {
-                metadata.release_year = Some(year);
-            }
-        }
+        self.apply_album_defaults(&mut metadata);
         Some(metadata)
+    }
+
+    fn apply_album_defaults(&self, metadata: &mut Metadata) {
+        if self.preferences.mode != CollectionMode::Album {
+            return;
+        }
+        let title = self.preferences.album_title.trim();
+        if !title.is_empty() {
+            title.clone_into(&mut metadata.album);
+        }
+        let artist = self.preferences.album_artist.trim();
+        if !artist.is_empty() {
+            artist.clone_into(&mut metadata.album_artist);
+        }
+        if let Some(year) = self.preferences.year {
+            metadata.release_year = Some(year);
+        }
     }
 
     pub fn plan(&self, auth: AuthOptions) -> Result<ExportPlan, String> {
@@ -332,8 +339,8 @@ impl Review {
         }
         if self
             .selected
-            .iter()
-            .any(|index| *index >= self.inspection.tracks.len())
+            .last()
+            .is_some_and(|&index| index >= self.inspection.tracks.len())
         {
             return Err("Invalid track selection.".into());
         }
@@ -350,9 +357,7 @@ impl Review {
         let mut tracks = Vec::with_capacity(self.selected.len());
         for &index in &self.selected {
             let mut track = self.inspection.tracks[index].clone();
-            track.metadata = self
-                .effective_metadata(index)
-                .ok_or("Invalid track selection.")?;
+            self.apply_album_defaults(&mut track.metadata);
             validate_metadata(&track.metadata)?;
             tracks.push(track);
         }
