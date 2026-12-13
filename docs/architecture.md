@@ -121,12 +121,25 @@ change. Standalone folder overrides live in memory until queueing. Before accept
 a job, the desktop service checks write access to the existing parent directory
 without creating library folders. A fully matched album needs no new files.
 
-Export jobs persist their plan, destination and progress in a private job cache.
-The engine keeps completed source downloads available for retry without publishing
-partial output. On success, completion writes a terminal checkpoint, conditionally
-clears only the review snapshot used for that export, and removes the cache.
-Newer edits or unrelated drafts survive completion. Cleanup failures become
-warnings on the successful result; startup can retry retained terminal cleanup.
+The durable queue stores plans, progress and receipts under the data directory’s
+`downloads` folder. Each job has a separate temporary directory under the cache.
+Queue position counts attempts in the current run. Track progress counts prepared
+tracks and comes from engine events. Waiting jobs stay in submission order.
+The popover and page prioritize active and interrupted work over saved history.
+
+Retry options live in the window until submission. The desktop service rechecks
+the job under the download lock and atomically replaces its recovery record
+with a fresh checkpoint key. The job ID, review identity, tracks, tags, artwork
+and format survive. A new folder clears library matching for just this attempt.
+A change to access requires an explicit choice. The source of a test in Access
+settings comes from the job being repaired.
+
+History cleanup snapshots the confirmed saved IDs and verifies each job again
+before removing its record. Storage scans run off the UI thread and describe
+known job directories by title, size and age. Deletion checks the active claim
+and waiting state again. Saved jobs with leftover temporary files keep their
+receipts during cache cleanup. Older jobs, including dismissed recoveries, use
+the legacy worker lease. Neither operation traverses an export destination.
 
 Persistence retains the `com.moonlark.audio-dl` application namespace. Native
 review and recovery records reuse the versioned Rust formats from the legacy

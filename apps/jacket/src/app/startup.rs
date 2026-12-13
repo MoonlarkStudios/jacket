@@ -262,13 +262,25 @@ impl App {
                             }
                         }
                     }
-                    Some(scenario @ ("catalog-downloads" | "catalog-downloads-page")) => {
+                    Some(
+                        scenario @ ("catalog-downloads"
+                        | "catalog-downloads-page"
+                        | "catalog-retry"
+                        | "catalog-storage"),
+                    ) => {
                         app.catalog_snapshot("catalog-results");
                         app.downloads.example(if scenario == "catalog-downloads" {
                             super::DownloadSurface::Dropdown
                         } else {
                             super::DownloadSurface::Page
                         });
+                        if scenario == "catalog-retry" {
+                            let _ = app.update_downloads(super::DownloadAction::Repair(
+                                "example-2".into(),
+                            ));
+                        } else if scenario == "catalog-storage" {
+                            let _ = app.update_downloads(super::DownloadAction::Storage);
+                        }
                     }
                     Some("settings" | "music-folder") => {
                         let _ = app.open_settings(Panel::Settings);

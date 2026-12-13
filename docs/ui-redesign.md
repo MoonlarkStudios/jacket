@@ -16,9 +16,13 @@ The search field keeps keyboard focus as results appear. Press Down to focus
 the first result, then Tab or Shift+Tab to move through controls. The list
 scrolls to keep the focused control visible.
 
-The header provides access to Settings and Downloads. Open
-Downloads to see recent activity, then choose **Open Downloads** for the full
-queue. Status icons and labels distinguish waiting, saved, and failed items.
+The Downloads button shows the queue count and track progress while browsing.
+An attention icon stays visible after the queue finishes if any jobs failed or
+were interrupted. The dropdown prioritizes those items just below the active
+download. **Open Downloads** groups the rest by state. **Retry options…** keeps
+a folder correction local to the download, including while visiting Access.
+**Clear history…** and **Storage** have separate confirmations. Each starts
+with keyboard focus on Cancel.
 
 When a link includes both a song and a playlist, Jacket offers both choices.
 The review shows the album cover, title, artist, year, track count, and duration.
@@ -99,7 +103,8 @@ settings change replaces it. See [theme authoring](themes.md).
 
 ## Verification
 
-The snapshot runner covers search, artist and album pages, and Downloads.
+The snapshot runner covers search, artist and album pages, the Downloads
+dropdown and page, retry options and temporary storage.
 In every preset, both window sizes
 cover album and playlist workflows including shared tags, quick track edits and
 order. They also cover song review, editing, crop, preview and options,
