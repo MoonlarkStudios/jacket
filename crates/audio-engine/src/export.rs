@@ -13,6 +13,7 @@ use std::{
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::Command,
+    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
@@ -337,19 +338,20 @@ fn wait_for_retry(cancel: &Cancellation, delay: Duration) -> Result<()> {
     }
 }
 
+const RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(3)];
+
 fn download_with_recovery<T>(
     cancel: &Cancellation,
     mut attempt: impl FnMut() -> Result<T>,
     mut on_retry: impl FnMut(),
 ) -> Result<T> {
-    let delays = [Duration::from_secs(1), Duration::from_secs(3)];
     let mut retries = 0;
     loop {
         cancel.check()?;
         match attempt() {
-            Err(error) if retries < delays.len() && transient_download_failure(&error) => {
+            Err(error) if retries < RETRY_DELAYS.len() && transient_download_failure(&error) => {
                 on_retry();
-                wait_for_retry(cancel, delays[retries])?;
+                wait_for_retry(cancel, RETRY_DELAYS[retries])?;
                 retries += 1;
             }
             outcome => return outcome,
@@ -361,6 +363,79 @@ fn download_with_recovery<T>(
 struct AcquiredAudio {
     path: PathBuf,
     codec: String,
+}
+
+fn next_source<'a>(
+    plan: &'a ExportPlan,
+    index: usize,
+    album: Option<&AlbumPreview>,
+) -> Option<&'a Track> {
+    let next = plan.tracks.get(index + 1)?;
+    if album.is_some_and(|preview| preview.tracks[index + 1].state == AlbumTrackState::Keep) {
+        return None;
+    }
+    // A failed cache probe can trigger a fresh download. Never replace a
+    // source while FFmpeg is reading it for another occurrence.
+    let current_url = validate_source_url(&plan.tracks[index].source_url).ok()?;
+    let next_url = validate_source_url(&next.source_url).ok()?;
+    (next_url != current_url).then_some(next)
+}
+
+/// Acquire at most the next source while the owner prepares this track.
+/// Only the owner reports progress, in playlist order.
+struct PendingAcquisition<'scope> {
+    cancel: Cancellation,
+    retries: mpsc::Receiver<()>,
+    worker: Option<thread::ScopedJoinHandle<'scope, Result<AcquiredAudio>>>,
+}
+
+impl<'scope> PendingAcquisition<'scope> {
+    fn start(
+        scope: &'scope thread::Scope<'scope, '_>,
+        tools: &'scope Toolchain,
+        next: &'scope Track,
+        auth: &'scope AuthOptions,
+        workdir: &'scope Path,
+        cancel: &Cancellation,
+    ) -> Option<Self> {
+        let child = cancel.child();
+        let worker_cancel = child.clone();
+        // All retries fit even if the owner is still tagging the previous track.
+        let (retry, retries) = mpsc::sync_channel(RETRY_DELAYS.len());
+        let worker = thread::Builder::new()
+            .spawn_scoped(scope, move || {
+                acquire(tools, next, auth, workdir, &worker_cancel, || {
+                    let _ = retry.send(());
+                })
+            })
+            .ok()?; // Fall back to synchronous acquisition if spawning fails.
+        Some(Self {
+            cancel: child,
+            retries,
+            worker: Some(worker),
+        })
+    }
+
+    fn finish(mut self, mut on_retry: impl FnMut()) -> Result<AcquiredAudio> {
+        for () in &self.retries {
+            self.cancel.check()?;
+            on_retry();
+        }
+        let outcome = self.worker.take().expect("pending acquisition").join();
+        self.cancel.check()?;
+        outcome.map_err(|_| EngineError::Invalid("Audio acquisition worker stopped.".into()))?
+    }
+}
+
+impl Drop for PendingAcquisition<'_> {
+    fn drop(&mut self) {
+        // Preparation failed or the owner unwound. Stop only the speculative
+        // work so a preparation error is never reported as user cancellation.
+        if let Some(worker) = self.worker.take() {
+            self.cancel.cancel();
+            let _ = worker.join();
+        }
+    }
 }
 
 fn acquire(
@@ -1035,8 +1110,17 @@ fn save_organized_album(
         Err(error) => return Err(error.into()),
     }
     require_resolved_cover(plan)?;
-    let mut prepared =
-        prepare_bundle(tools, plan, workdir, cancel, emit, Some((output, &preview)))?;
+    let mut prepared = thread::scope(|scope| {
+        prepare_bundle(
+            scope,
+            tools,
+            plan,
+            workdir,
+            cancel,
+            emit,
+            Some((output, &preview)),
+        )
+    })?;
     cancel.check()?;
     mark_album_publication(workdir, &publication, &identity)?;
     result.warnings = prepared.warnings;
@@ -1311,7 +1395,8 @@ fn export(
 ) -> Result<ExportResult> {
     validate_plan(plan)?;
     require_resolved_cover(plan)?;
-    let prepared = prepare_bundle(tools, plan, workdir, cancel, emit, None)?;
+    let prepared =
+        thread::scope(|scope| prepare_bundle(scope, tools, plan, workdir, cancel, emit, None))?;
     if let Some(organized) = organized {
         cancel.check()?;
         organized.prepare_parent()?;
@@ -1337,10 +1422,11 @@ struct PreparedBundle {
     warnings: Vec<String>,
 }
 
-fn prepare_bundle(
-    tools: &Toolchain,
-    plan: &ExportPlan,
-    workdir: &Path,
+fn prepare_bundle<'scope>(
+    scope: &'scope thread::Scope<'scope, '_>,
+    tools: &'scope Toolchain,
+    plan: &'scope ExportPlan,
+    workdir: &'scope Path,
     cancel: &Cancellation,
     mut emit: impl FnMut(ProgressEvent),
     album: Option<(&OrganizedOutput, &AlbumPreview)>,
@@ -1353,9 +1439,11 @@ fn prepare_bundle(
     let mut tracks = Vec::new();
     let mut warnings = Vec::new();
     let mut playlist = String::from("#EXTM3U\n");
+    let album_preview = album.map(|(_, preview)| preview);
+    let mut pending: Option<PendingAcquisition<'_>> = None;
     for (index, track) in plan.tracks.iter().enumerate() {
         cancel.check()?;
-        let album_track = album.map(|(_, preview)| &preview.tracks[index]);
+        let album_track = album_preview.map(|preview| &preview.tracks[index]);
         if let (Some((output, _)), Some(planned)) = (album, album_track) {
             if planned.state == AlbumTrackState::Keep {
                 let filename = &planned.name;
@@ -1387,7 +1475,7 @@ fn prepare_bundle(
             completed: index,
             total,
         });
-        let acquired = acquire(tools, track, &plan.auth, workdir, cancel, || {
+        let on_retry = || {
             emit(ProgressEvent {
                 stage: "downloading".into(),
                 message: format!(
@@ -1397,12 +1485,19 @@ fn prepare_bundle(
                 completed: index,
                 total,
             });
-        })?;
+        };
+        let acquired = match pending.take() {
+            Some(next) => next.finish(on_retry),
+            None => acquire(tools, track, &plan.auth, workdir, cancel, on_retry),
+        }?;
         let AcquiredAudio {
             path,
             codec: source_codec,
         } = acquired;
         let (ext, _) = target(&source_codec, plan.format)?;
+        pending = next_source(plan, index, album_preview).and_then(|next| {
+            PendingAcquisition::start(scope, tools, next, &plan.auth, workdir, cancel)
+        });
         let filename = if let Some(planned) = album_track {
             let (stem, _) = planned
                 .name
@@ -2250,6 +2345,31 @@ mod tests {
             source_metadata: Metadata::default(),
             metadata: Metadata::default(),
         }
+    }
+
+    #[test]
+    fn lookahead_skips_kept_tracks_and_repeated_source_cache_keys() {
+        use crate::album_output::AlbumTrackPreview;
+
+        let mut plan = fixture_plan();
+        plan.tracks[1].source_url = " https://WWW.YOUTUBE.COM:443/watch?v=fixture ".into();
+        assert!(next_source(&plan, 0, None).is_none());
+        plan.tracks[1].source_url = "https://www.youtube.com/watch?v=second".into();
+        assert!(next_source(&plan, 0, None).is_some());
+        assert!(next_source(&plan, 1, None).is_none());
+        let mut album = AlbumPreview {
+            tracks: vec![
+                AlbumTrackPreview {
+                    name: String::new(),
+                    state: AlbumTrackState::Add,
+                    extension_provisional: false,
+                };
+                2
+            ],
+        };
+        assert!(next_source(&plan, 0, Some(&album)).is_some());
+        album.tracks[1].state = AlbumTrackState::Keep;
+        assert!(next_source(&plan, 0, Some(&album)).is_none());
     }
 
     #[test]

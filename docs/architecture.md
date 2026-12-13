@@ -128,6 +128,13 @@ clears only the review snapshot used for that export, and removes the cache.
 Newer edits or unrelated drafts survive completion. Cleanup failures become
 warnings on the successful result; startup can retry retained terminal cleanup.
 
+While preparing a track, the engine can fetch or probe the next source. Each
+export runs at most one downloader at a time. It skips this overlap when the
+next track is already in the library or uses the current track's cache entry.
+The export worker reports progress, retries and failures in playlist order.
+Cancelling the export stops both tasks. If preparation fails, the worker stops
+and joins the pending download before reporting the original error.
+
 Persistence retains the `com.moonlark.audio-dl` application namespace. Native
 review and recovery records reuse the versioned Rust formats from the legacy
 application. Browser cookie contents and resolved credential paths are skipped

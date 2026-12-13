@@ -12,11 +12,19 @@ use std::{
 };
 
 #[derive(Clone, Debug, Default)]
-pub struct Cancellation(Arc<CancellationState>);
+pub struct Cancellation {
+    state: Arc<CancellationState>,
+    waiters: Arc<ProcessWaiters>,
+}
 
 #[derive(Debug, Default)]
 struct CancellationState {
     cancelled: AtomicBool,
+    parent: Option<Arc<Self>>,
+}
+
+#[derive(Debug, Default)]
+struct ProcessWaiters {
     lock: Mutex<()>,
     changed: Condvar,
 }
@@ -59,7 +67,7 @@ fn stop_and_reap(child: &mut Child, readers: &AtomicU8) -> std::io::Result<ExitS
     child.wait()
 }
 
-impl CancellationState {
+impl ProcessWaiters {
     fn wake(&self) {
         // Pair notification with the waiter's condition check so a change
         // between checking the atomics and sleeping cannot be missed.
@@ -69,16 +77,33 @@ impl CancellationState {
 }
 
 impl Cancellation {
-    pub fn cancel(&self) {
-        self.0.cancelled.store(true, Ordering::Relaxed);
-        self.0.wake();
-    }
-    pub fn check(&self) -> Result<()> {
-        if self.0.cancelled.load(Ordering::Relaxed) {
-            Err(EngineError::Cancelled)
-        } else {
-            Ok(())
+    /// Inherit cancellation while allowing a subordinate task to stop on its own.
+    pub(crate) fn child(&self) -> Self {
+        Self {
+            state: Arc::new(CancellationState {
+                cancelled: AtomicBool::new(false),
+                parent: Some(Arc::clone(&self.state)),
+            }),
+            // Wake all related tool owners. Each checks only its own ancestors,
+            // so the parent never needs to register or retain its children.
+            waiters: Arc::clone(&self.waiters),
         }
+    }
+
+    pub fn cancel(&self) {
+        self.state.cancelled.store(true, Ordering::Relaxed);
+        self.waiters.wake();
+    }
+
+    pub fn check(&self) -> Result<()> {
+        let mut next = Some(self.state.as_ref());
+        while let Some(state) = next {
+            if state.cancelled.load(Ordering::Relaxed) {
+                return Err(EngineError::Cancelled);
+            }
+            next = state.parent.as_deref();
+        }
+        Ok(())
     }
 }
 
@@ -236,13 +261,13 @@ pub fn run_lines(
 // Wake the process owner even when the streaming callback unwinds.
 struct Reader<'a> {
     active: &'a AtomicU8,
-    state: &'a CancellationState,
+    waiters: &'a ProcessWaiters,
 }
 
 impl Drop for Reader<'_> {
     fn drop(&mut self) {
         if self.active.fetch_sub(1, Ordering::Relaxed) == 1 {
-            self.state.wake();
+            self.waiters.wake();
         }
     }
 }
@@ -256,7 +281,7 @@ fn wait_for_tool(
     let started = Instant::now();
     let mut retry = Duration::from_millis(1);
     let unavailable = || EngineError::Invalid("Tool supervision is unavailable.".into());
-    let mut guard = cancel.0.lock.lock().map_err(|_| unavailable())?;
+    let mut guard = cancel.waiters.lock.lock().map_err(|_| unavailable())?;
     loop {
         cancel.check()?;
         let mut remaining = timeout.saturating_sub(started.elapsed());
@@ -276,7 +301,7 @@ fn wait_for_tool(
             retry = (retry * 2).min(Duration::from_millis(100));
         }
         (guard, _) = cancel
-            .0
+            .waiters
             .changed
             .wait_timeout(guard, remaining)
             .map_err(|_| unavailable())?;
@@ -335,7 +360,7 @@ fn run_with_stdout<T: Send>(
             .spawn_scoped(scope, || {
                 let _reader = Reader {
                     active: &readers,
-                    state: &cancel.0,
+                    waiters: &cancel.waiters,
                 };
                 capture(stderr)
             })
@@ -344,7 +369,7 @@ fn run_with_stdout<T: Send>(
             .spawn_scoped(scope, || {
                 let _reader = Reader {
                     active: &readers,
-                    state: &cancel.0,
+                    waiters: &cancel.waiters,
                 };
                 read_stdout(stdout)
             })
@@ -572,15 +597,36 @@ mod tests {
     }
 
     #[test]
-    fn cancellation_wakes_every_tool_sharing_the_token() {
+    fn cancelling_a_child_preserves_parent_and_sibling_tasks() {
+        let parent = Cancellation::default();
+        let child = parent.child();
+        let sibling = parent.child();
+        let descendant = child.child();
+        child.clone().cancel();
+
+        assert!(matches!(child.check(), Err(EngineError::Cancelled)));
+        assert!(matches!(descendant.check(), Err(EngineError::Cancelled)));
+        assert!(matches!(child.child().check(), Err(EngineError::Cancelled)));
+        parent.check().unwrap();
+        sibling.check().unwrap();
+
+        parent.cancel();
+        assert!(matches!(sibling.check(), Err(EngineError::Cancelled)));
+    }
+
+    #[test]
+    fn cancellation_wakes_tools_using_the_token_or_its_descendants() {
         let cancel = Cancellation::default();
-        let (ready, started) = std::sync::mpsc::sync_channel(2);
+        let descendant = cancel.child().child();
+        let tokens = [&cancel, &cancel, &descendant];
+        let (ready, started) = std::sync::mpsc::sync_channel(tokens.len());
         thread::scope(|scope| {
-            let workers = [0, 1].map(|_| {
-                scope.spawn(|| {
+            let workers = tokens.map(|token| {
+                let ready = &ready;
+                scope.spawn(move || {
                     run_lines(
                         Command::new("sh").args(["-c", "echo ready; sleep 5"]),
-                        &cancel,
+                        token,
                         Duration::from_secs(4),
                         |_| {
                             ready.send(()).unwrap();
