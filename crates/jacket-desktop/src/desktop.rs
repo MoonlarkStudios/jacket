@@ -18,7 +18,7 @@ use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const IDENTIFIER: &str = "com.moonlark.audio-dl";
@@ -92,7 +92,7 @@ struct Services {
     catalog_admission: Admission,
     selection_admission: Admission,
     download_admission: Admission,
-    download_claim: Mutex<Option<String>>,
+    download_queue: Mutex<downloads::Queue>,
     youtube_music: Option<YouTubeMusicRuntime>,
     exported: Mutex<HashMap<PathBuf, PublishedExport>>,
 }
@@ -225,7 +225,7 @@ impl Desktop {
             catalog_admission: Arc::new(Mutex::new(None)),
             selection_admission: Arc::new(Mutex::new(None)),
             download_admission: Arc::new(Mutex::new(None)),
-            download_claim: Mutex::new(None),
+            download_queue: Mutex::default(),
             youtube_music,
             exported: Mutex::new(HashMap::new()),
         })))
@@ -295,9 +295,31 @@ impl Desktop {
             .complete_export(&self.review_root(), identity)
     }
 
-    pub(crate) fn download_claim(&self) -> &Mutex<Option<String>> {
-        &self.0.download_claim
+    /// Replay durable recipes in admission order after an interrupted queue update.
+    pub fn reconcile_downloads(&self, downloads: &[downloads::Download]) -> Result<(), String> {
+        self.retire_queued_reviews(
+            downloads
+                .iter()
+                .filter_map(|item| item.recipe.review_identity.as_ref()),
+        )
     }
+
+    pub(crate) fn retire_queued_reviews<'a>(
+        &self,
+        identities: impl IntoIterator<Item = &'a CompletionIdentity>,
+    ) -> Result<(), String> {
+        self.0
+            .reviews
+            .complete_exports(&self.review_root(), identities)
+    }
+
+    pub(crate) fn download_queue(&self) -> Result<MutexGuard<'_, downloads::Queue>, String> {
+        self.0
+            .download_queue
+            .lock()
+            .map_err(|_| "Downloads is unavailable.".into())
+    }
+
     pub fn save_review(&self, draft: ReviewDraft) -> Result<bool, String> {
         self.0.reviews.save(&self.review_root(), draft)
     }
@@ -678,8 +700,7 @@ impl Desktop {
                             plan.auth = handoff.auth.clone();
                         }
                         let emit = |progress: audio_engine::ProgressEvent| {
-                            record.progress = progress.clone();
-                            let _ = record.save_checkpoint(&record_dir);
+                            let _ = record.record_progress(progress.clone(), &record_dir);
                             // Progress is replaceable; a slow UI must never block file publication.
                             let _ = events.try_send(Event::Progress(progress));
                         };
