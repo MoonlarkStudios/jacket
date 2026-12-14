@@ -101,8 +101,12 @@ album preview. A per-item folder choice bypasses matching only for that item.
 
 A submission takes the ready occurrences in order and uses the current access
 settings. Both single and batch submissions take the same admission lock and
-reuse an existing recipe for the same session and revision. Only successfully
-saved jobs consume their drafts. Startup reconciles selections against saved
+reuse an existing recipe for the same session and revision. Loading Downloads
+builds an in-memory index from each review identity to its job ID. The index
+shares the admission lock and is rebuilt on demand after an admission error.
+Retries reload the matching recipe and receipt from disk to see the latest
+progress and verify the identity. Only successfully saved jobs consume their
+drafts. Startup reconciles selections against saved
 recipe identities, including legacy selection IDs, to cover interruption
 between job admission and saving the remaining items.
 
@@ -112,7 +116,9 @@ Review storage records unfinished work, not an export history. The versioned
 `review.json` contains the inspection, edited tags, selected occurrence indexes,
 export choices, session identity and revision. Atomic replacement and directory
 synchronization protect committed records. Tombstones and retired identities
-prevent old saves from reviving discarded or completed work.
+prevent old saves from reviving discarded or completed work. At startup and
+after batch admission, Jacket reconciles the durable jobs in order under the
+review lock and writes the record once if it changed.
 
 New reviews capture the default location and active library rule alongside the
 audio format. Older reviews can omit the destination. Jacket saves their current
@@ -122,6 +128,9 @@ a job, the desktop service checks write access to the existing parent directory
 without creating library folders. A fully matched album needs no new files.
 
 Export jobs persist their plan, destination and progress in a private job cache.
+The worker forwards live progress to the UI and checkpoints changes to the
+completed track count, packaging and terminal states. A restart during a track
+can show the last completed count while its source remains available for retry.
 The engine keeps completed source downloads available for retry without publishing
 partial output. On success, completion writes a terminal checkpoint, conditionally
 clears only the review snapshot used for that export, and removes the cache.

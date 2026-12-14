@@ -51,11 +51,9 @@ pub(super) fn load() -> Result<Boot, String> {
             Some(format!("Couldn’t read Downloads. {error}")),
         ),
     };
-    for item in &downloads {
-        if let Some(identity) = &item.recipe.review_identity {
-            let _ = desktop.retire_queued_review(identity);
-        }
-    }
+    // Durable downloads allow cleanup to retry on the next launch. A failed
+    // cleanup must still let the user open any readable review.
+    let _ = desktop.reconcile_downloads(&downloads);
     let (draft, mut warning) = match desktop.load_review() {
         Ok(draft) => (draft, download_warning),
         Err(error) => (None, Some(error)),

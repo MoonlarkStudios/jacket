@@ -5,10 +5,12 @@ use audio_engine::{
     CollectionMode, Inspection, Metadata, Toolchain, Track,
 };
 use jacket_core::Review;
+use jacket_desktop::{recovery, Desktop, DownloadDestination};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
     hint::black_box,
+    path::Path,
     process::Command,
     time::{Duration, Instant},
 };
@@ -89,7 +91,76 @@ fn planning(count: usize) -> Result<()> {
     )
 }
 
-fn cached_album() -> Result<()> {
+fn desktop_queue(root: &Path) -> Result<()> {
+    let desktop = Desktop::with_directories(
+        root.join("data"),
+        root.join("cache"),
+        root.join("resources"),
+        root.join("home"),
+    )?;
+    let history = desktop.data_directory().join("downloads");
+    let mut song = review(1, CollectionMode::Collection);
+    let stale = song.draft();
+    let plan = song.plan(AuthOptions::default())?;
+    for index in 0..1_000 {
+        let id = format!("saved-{index:04}");
+        let dir = history.join(&id);
+        let output = root.join(&id);
+        let mut recipe = recovery::Recovery::new(id, plan.clone(), output.to_string_lossy().into());
+        recipe.review_identity = Some(song.identity());
+        recipe.progress.stage = "complete".into();
+        recipe.progress.completed = recipe.progress.total;
+        // Seed standalone recipes without 1,000 durable commits during fixture setup.
+        fs::create_dir_all(&dir)?;
+        fs::write(dir.join("recovery.json"), serde_json::to_vec(&recipe)?)?;
+        song.detach();
+    }
+    let downloads = desktop.downloads()?;
+    assert_eq!(downloads.len(), 1_000);
+    assert!(downloads.iter().all(|item| item.saved()));
+
+    measure("Queue one song with 1000 loaded downloads", 9, || {
+        song.detach();
+        let identity = song.identity();
+        let destination = DownloadDestination::Picked(root.join("new-song"));
+        let plan = plan.clone();
+        let start = Instant::now();
+        let item = desktop.queue_download(plan, destination, identity.clone())?;
+        let elapsed = start.elapsed();
+        assert!(item.waiting());
+        assert_eq!(item.recipe.review_identity, Some(identity));
+        assert!(history
+            .join(&item.recipe.job_id)
+            .join("recovery.json")
+            .is_file());
+        desktop.remove_download(&item.recipe.job_id)?;
+        Ok(elapsed)
+    })?;
+
+    let draft = review(1_000, CollectionMode::Collection).draft();
+    assert!(desktop.save_review(draft.clone())?);
+    desktop.reconcile_downloads(&downloads)?;
+    measure(
+        "Reconcile 1000 retired downloads with a 1000-track draft",
+        9,
+        || {
+            let start = Instant::now();
+            desktop.reconcile_downloads(&downloads)?;
+            Ok(start.elapsed())
+        },
+    )?;
+    assert!(!desktop.save_review(stale)?);
+    let restored = desktop.read_review()?.ok_or("Lost the unrelated draft")?;
+    assert_eq!(restored.session_id, draft.session_id);
+    assert_eq!(restored.revision, draft.revision);
+    assert_eq!(
+        restored.inspection.tracks.len(),
+        draft.inspection.tracks.len()
+    );
+    Ok(())
+}
+
+fn cached_album(records: &Path) -> Result<()> {
     let fixture = tempfile::tempdir()?;
     let tools = Toolchain {
         // A cache miss must fail even if the user has a downloader installed.
@@ -121,7 +192,7 @@ fn cached_album() -> Result<()> {
     plan.shared_artwork_asset = Some("synthetic-cover".into());
     plan.shared_artwork_path = Some(cover);
 
-    measure("Export 12 cached AAC tracks to a folder", 3, || {
+    let sample = |checkpoints: bool| -> Result<Duration> {
         let job = tempfile::tempdir_in(fixture.path())?;
         for track in &plan.tracks {
             let key = hex::encode(Sha256::digest(track.source_url.as_bytes()));
@@ -132,6 +203,17 @@ fn cached_album() -> Result<()> {
             fs::write(slot.join("receipt.json"), serde_json::to_vec(&source)?)?;
         }
         let output = job.path().join("album");
+        let mut record = recovery::Recovery::new(
+            "album".into(),
+            plan.clone(),
+            output.to_string_lossy().into(),
+        );
+        let directory = records.join(&record.job_id);
+        if checkpoints {
+            record.progress.stage = "starting".into();
+            record.save(&directory)?;
+        }
+        let mut saved = Ok(());
         let start = Instant::now();
         let result = export_collection(
             &tools,
@@ -139,17 +221,39 @@ fn cached_album() -> Result<()> {
             &output,
             job.path(),
             &Cancellation::default(),
-            |_| {},
+            |progress| {
+                if checkpoints && saved.is_ok() {
+                    saved = record.record_progress(progress, &directory);
+                }
+            },
         )?;
         let elapsed = start.elapsed();
+        saved?;
+        if checkpoints {
+            let restored = recovery::latest(records).ok_or("Missing progress checkpoint")?;
+            assert_eq!(restored.progress.stage, "packaging");
+            assert_eq!(restored.progress.completed, plan.tracks.len());
+        }
         assert!(result.warnings.is_empty());
         assert_eq!(fs::read_dir(output)?.count(), plan.tracks.len() + 3);
         Ok(elapsed)
-    })
+    };
+    measure("Export 12 cached AAC tracks to a folder", 3, || {
+        sample(false)
+    })?;
+    measure(
+        "Export 12 cached AAC tracks with progress checkpoints",
+        3,
+        || sample(true),
+    )
 }
 
 fn main() -> Result<()> {
     planning(1_000)?;
     planning(10_000)?;
-    cached_album()
+    let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
+    fs::create_dir_all(&target)?;
+    let fixture = tempfile::tempdir_in(target.canonicalize()?)?;
+    desktop_queue(fixture.path())?;
+    cached_album(&fixture.path().join("jobs"))
 }
