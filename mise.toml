@@ -120,6 +120,10 @@ depends = ["setup:tags"]
 env = { AUDIO_DL_TAG_READER_PYTHON = "{{ config_root }}/.venv-tags/bin/python" }
 run = "cargo test --locked -p audio-engine --test media_pipeline -- --include-ignored"
 
+[tasks."bench:engine"]
+description = "Measure offline planning, preview, queue, recovery and cached export performance"
+run = "cargo run --locked --offline --release -p jacket-desktop --example engine_bench"
+
 [tasks.check]
 description = "Run workflow/script checks, formatting, Clippy and native tests"
 run = ["mise run check:ci", "mise run check:scripts", "mise run check:licenses", "mise run check:fmt", "mise run lint", "mise run test"]

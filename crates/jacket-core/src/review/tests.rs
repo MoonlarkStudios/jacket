@@ -428,4 +428,18 @@ fn effective_metadata_matches_export_and_never_changes_source_tags() {
     let tags = review.effective_metadata(0).expect("individual metadata");
     assert_eq!(tags.album, "Example album");
     assert_eq!(tags.release_year, Some(2019));
+    let plan = review
+        .plan(AuthOptions::default())
+        .expect("collection plan");
+    assert_eq!(plan.tracks[0].metadata, tags);
+}
+
+#[test]
+fn plan_rejects_an_out_of_bounds_index_among_valid_selections() {
+    let mut review = Review::new(inspection(CollectionMode::Album, 2), AudioFormat::Mp3);
+    review.selected.insert(2);
+    assert_eq!(
+        review.plan(AuthOptions::default()).unwrap_err(),
+        "Invalid track selection."
+    );
 }
