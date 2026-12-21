@@ -24,6 +24,7 @@ def capture_cases():
                          'catalog-artist', 'catalog-album', 'catalog-queue', 'catalog-song',
                          'catalog-picks', 'catalog-selection',
                          'catalog-downloads', 'catalog-downloads-page',
+                         'catalog-retry', 'catalog-storage',
                          'catalog-editions', 'catalog-unavailable'):
                 yield compact, theme, page, ['--panel', page]
             for scenario, panels in (

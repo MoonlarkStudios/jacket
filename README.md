@@ -89,10 +89,20 @@ editing music never starts a download.
    destination, choose a folder, then check the updated path before queueing.
    You can keep browsing while Jacket downloads one item at a time.
 
-The header’s **Downloads** dropdown shows recent activity and quick controls.
-Select **Open Downloads** for the full queue, including destinations and failure
-details. The queue is retained across restarts.
-Review interrupted items before retrying them.
+### Follow your downloads
+
+Open **Downloads** in the header to check progress without leaving the music.
+The active download and items that need attention appear first. Choose **Open
+Downloads** to see the full queue. You can cancel a waiting or running job and
+retry it later, even after restarting Jacket.
+
+- **Retry** uses the same tracks, tags, artwork, destination and access settings.
+- **Retry options…** lets you choose another folder for just that download.
+  Changing an organized album’s folder saves a separate copy of all selected
+  tracks. For a connection problem, open **Access settings…** and connect a
+  profile. Back in the job, choose the current profile and **Retry download**.
+- Under **Saved**, choose **Open folder** or **Show in folder** to find the result.
+  **Clear history…** removes saved entries from Jacket and keeps your files.
 
 A single song can be saved as an audio file. Folder and ZIP outputs include tagged
 tracks, optional artwork, a relative M3U playlist and a provenance manifest.
@@ -169,7 +179,12 @@ A successful public-link test does not establish access to private content.
 
 The app keeps the `com.moonlark.audio-dl` data namespace for migration. Recovery
 contains source URLs, metadata and export destinations, and is stored privately.
-See [native port](docs/native-port.md) for compatibility and local data details.
+Open **Downloads → Open Downloads → Storage** to see how much space unfinished
+jobs use and when they were last updated. Choose **Remove…** and confirm to
+discard one job’s cached audio and recovery data. You lose the ability to
+resume that job. Active and waiting jobs are protected. Cleanup leaves exported
+music, folders and archives in place. See [native port](docs/native-port.md)
+for compatibility and local data details.
 
 Download only content you own or have permission to download, and follow the
 source service's terms. Jacket does not bypass DRM or grant access to restricted
