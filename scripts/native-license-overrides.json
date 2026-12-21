@@ -796,6 +796,28 @@
       "https://raw.githubusercontent.com/madsmtm/objc2/e282618be4c3a3b9542957e0c8540e9588472ce8/LICENSE.txt"
     ]
   },
+  "Rust:objc2-uniform-type-identifiers@0.3.2": {
+    "canonicalLegalText": {
+      "licenses": [
+        "MIT",
+        "Apache-2.0",
+        "Zlib"
+      ],
+      "repository": "https://github.com/spdx/license-list-data",
+      "revision": "31846481de7ea17d92f2f46fad76abe58b2e9bb0"
+    },
+    "file": "native-madsmtm-objc2-7b1abfd750a2-NOTICES.txt",
+    "provenance": "Exact published crate .cargo_vcs_info.json revision; upstream LICENSE.md retained verbatim with linked MIT/Apache-2.0/Zlib canonical legal templates from an immutable SPDX revision. Template copyright placeholders are identified as templates; upstream omitted separate copyright notices.",
+    "repository": "https://github.com/madsmtm/objc2",
+    "revision": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+    "sha256": "03a1da66d5b2bf05b1fccc295cfdbecf624cf70d93dd8e2da04b1dc37f66fc21",
+    "urls": [
+      "https://raw.githubusercontent.com/madsmtm/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+      "https://raw.githubusercontent.com/spdx/license-list-data/31846481de7ea17d92f2f46fad76abe58b2e9bb0/text/MIT.txt",
+      "https://raw.githubusercontent.com/spdx/license-list-data/31846481de7ea17d92f2f46fad76abe58b2e9bb0/text/Apache-2.0.txt",
+      "https://raw.githubusercontent.com/spdx/license-list-data/31846481de7ea17d92f2f46fad76abe58b2e9bb0/text/Zlib.txt"
+    ]
+  },
   "Rust:objc2-user-notifications@0.2.2": {
     "file": "native-madsmtm-objc2-e282618be4c3-NOTICES.txt",
     "provenance": "Exact published crate .cargo_vcs_info.json revision; upstream license notices retained verbatim.",
