@@ -3,6 +3,7 @@ use super::{App, Message, Panel};
 use crate::editor::{self, Editor};
 use crate::example;
 use crate::settings::{Appearance, BrowserChoice};
+use crate::theme::Preset;
 use audio_engine::{AudioFormat, AuthOptions};
 use iced::Task;
 use jacket_core::{Review, SourceIntent};
@@ -48,13 +49,20 @@ impl App {
         let isolated = args.iter().any(|arg| arg == "--example") || screenshot.is_some();
         let mut appearance = Appearance {
             theme: crate::theme::Selection::Preset {
-                preset: if args.iter().any(|a| a == "--light") {
-                    crate::theme::Preset::Light
-                } else if args.iter().any(|a| a == "--mocha") {
-                    crate::theme::Preset::CatppuccinMocha
-                } else {
-                    crate::theme::Preset::Dark
-                },
+                preset: args
+                    .iter()
+                    .find_map(|arg| match arg.as_str() {
+                        "--dark" => Some(Preset::Dark),
+                        "--light" => Some(Preset::Light),
+                        "--mocha" => Some(Preset::CatppuccinMocha),
+                        "--latte" => Some(Preset::CatppuccinLatte),
+                        "--evergreen" => Some(Preset::Evergreen),
+                        "--ember" => Some(Preset::Ember),
+                        "--parchment" => Some(Preset::Parchment),
+                        "--tokyo-night" => Some(Preset::TokyoNight),
+                        _ => None,
+                    })
+                    .unwrap_or_default(),
             },
             ..Appearance::default()
         };

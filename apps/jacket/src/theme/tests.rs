@@ -7,7 +7,15 @@ fn sparse_overrides_inherit_a_named_preset_and_resolve_deterministically() {
         ("dark", Preset::Dark),
         ("light", Preset::Light),
         ("catppuccin_mocha", Preset::CatppuccinMocha),
+        ("catppuccin_latte", Preset::CatppuccinLatte),
+        ("evergreen", Preset::Evergreen),
+        ("ember", Preset::Ember),
+        ("parchment", Preset::Parchment),
+        ("tokyo_night", Preset::TokyoNight),
     ] {
+        let inherited =
+            ResolvedTheme::parse(&format!("version=1\nbase='{base}'"), 0).expect("named base");
+        assert_eq!(inherited.colors, Colors::preset(preset));
         let source =
             format!("version=1\nbase='{base}'\n[colors]\naccent='#a7d9ff'\naccent_text='#101c28'");
         let first = ResolvedTheme::parse(&source, 5).expect("valid sparse theme");
@@ -19,6 +27,20 @@ fn sparse_overrides_inherit_a_named_preset_and_resolve_deterministically() {
         assert_eq!(first.colors.accent_strong, first.colors.accent);
         assert_eq!(first.iced.palette(), second.iced.palette());
         assert_eq!((first.revision, second.revision), (5, 6));
+    }
+}
+
+#[test]
+fn preview_order_preserves_jacket_accents_and_shared_palettes() {
+    let accents = [
+        0xffa875, 0x9d431c, 0xcba6f7, 0x8032e0, 0x79e2b3, 0xffad66, 0x454291, 0x7aa2f7,
+    ];
+    assert_eq!(
+        Preset::ALL.map(|p| Colors::preset(p).accent),
+        accents.map(super::rgb)
+    );
+    for key in ["", "0", "9", "10", "01", "a"] {
+        assert_eq!(Preset::shortcut(key), None);
     }
 }
 

@@ -66,13 +66,13 @@ They should point to separate disposable directories for qualification.
 
 The default native workspace is 1180 × 800, with a 600 × 600 minimum. Review,
 Export options and the artwork-rich file preview share one semantic design
-system with Resonant v2. Jacket Dark, Jacket Light and Catppuccin Mocha are
-built-in; custom TOML themes can be imported and retained in application settings.
+system with Resonant v2. The Appearance tab previews eight built-in presets
+and imports custom TOML themes into application settings.
 The older native `dark` preference migrates to the corresponding Dark or Light
 preset. New settings default to Dark. See [themes](themes.md) and the
 [UI redesign record](ui-redesign.md).
 
-`mise run qualify:ui` covers the three presets, including catalog, queue,
+`mise run qualify:ui` covers all eight presets, including catalog, queue,
 album, playlist, song, long-metadata, editing and crop views. It exercises the
 four settings sections, one-time location choices, ordinary and organized
 reviews, previews, completion and lookup at both window sizes. Welcome and
@@ -83,7 +83,7 @@ images; a written PNG alone does not establish layout or accessibility acceptanc
 For one capture, use `mise run snapshot`. The binary accepts
 `--screenshot /absolute/path.png`,
 `--panel preview|settings|appearance|access|advanced|location|options|editor|bulk|crop|shared-tags|track-order`, `--compact`,
-`--light` and `--mocha`. `--dark` is also accepted for an explicit Dark preset.
+`--dark`, `--light`, `--mocha`, `--latte`, `--evergreen`, `--ember`, `--parchment` and `--tokyo-night`.
 `--song`, `--playlist`, `--empty` and `--stress` provide isolated scenario fixtures.
 Use `--organized` for a sample library. Combine `--song --long` to inspect long title, artist and album metadata.
 `mise run example` or `--example` opens fictional content explicitly; the ordinary
@@ -125,7 +125,7 @@ qualification; unchecked behavior must not be represented as verified.
 | Area | Evidence required before native release |
 | --- | --- |
 | Build and startup | Clean checkout, locked dependencies, ordinary launch, missing-tool guidance, complete bundled runtime. |
-| Visual layout | Minimum and normal window sizes, long metadata, large playlists, all three presets, display scaling. |
+| Visual layout | Minimum and normal window sizes, long metadata, large playlists, all eight presets, display scaling. |
 | Keyboard and assistive access | Tab order, visible focus, text editing, dialog cancellation, shortcuts and screen-reader review. |
 | Source intent | Song link, mixed song/playlist link, album and playlist, invalid URL, repeated entries and unavailable media. |
 | Metadata and artwork | Individual/bulk edits, shared album fields, original metadata preservation, artwork import and export. |

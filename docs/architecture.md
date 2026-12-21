@@ -53,8 +53,8 @@ to visible occurrences and overscan. Modal content scrolls independently from
 its persistent action footer.
 
 The app owns one resolved theme snapshot: semantic colors, derived interaction
-colors, iced's extended palette and a revision. Jacket Dark, Jacket Light and
-Catppuccin Mocha are compiled presets. Custom definitions use the same version 1
+colors, iced's extended palette and a revision. The [eight presets](themes.md)
+are compiled into the app. Custom definitions use the same version 1
 TOML schema as Resonant v2. Theme imports are bounded, validated off the event
 loop and retained in the appearance preference. Widgets receive resolved colors;
 view construction does not parse files or regenerate the palette. Appearance

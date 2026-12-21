@@ -110,8 +110,12 @@ impl App {
                 if let iced::Event::Window(window::Event::FileDropped(path)) = &event {
                     return Some(Message::Dropped(path.clone()));
                 }
-                let iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) =
-                    event
+                let iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                    key,
+                    modifiers,
+                    repeat,
+                    ..
+                }) = event
                 else {
                     return None;
                 };
@@ -128,16 +132,8 @@ impl App {
                     keyboard::Key::Named(keyboard::key::Named::Enter) => {
                         Some(Message::PrimaryAction)
                     }
-                    keyboard::Key::Character(ref value) if !modifiers.command() && value == "1" => {
-                        Some(Message::ThemeShortcut(crate::theme::Preset::Dark))
-                    }
-                    keyboard::Key::Character(ref value) if !modifiers.command() && value == "2" => {
-                        Some(Message::ThemeShortcut(crate::theme::Preset::Light))
-                    }
-                    keyboard::Key::Character(ref value) if !modifiers.command() && value == "3" => {
-                        Some(Message::ThemeShortcut(
-                            crate::theme::Preset::CatppuccinMocha,
-                        ))
+                    keyboard::Key::Character(ref value) if modifiers.is_empty() && !repeat => {
+                        crate::theme::Preset::shortcut(value).map(Message::ThemeShortcut)
                     }
                     keyboard::Key::Named(keyboard::key::Named::Tab) => Some(if modifiers.shift() {
                         Message::FocusPrevious
@@ -235,7 +231,9 @@ impl App {
             Message::CatalogThumbnail { url, shape, image } => {
                 self.catalog.media.complete(url, shape, image);
             }
-            Message::ThemeShortcut(preset) if self.panel == Panel::Appearance => {
+            Message::ThemeShortcut(preset)
+                if self.panel == Panel::Appearance && !self.dialog_open =>
+            {
                 return self.update(Message::ThemePreset(preset))
             }
             Message::Save if self.panel == Panel::Selection => {

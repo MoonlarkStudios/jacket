@@ -2,7 +2,7 @@
 
 Jacket's native workspace adopts Resonant v2's semantic surface hierarchy, Geist
 typography, restrained borders and compact controls. Jacket retains its own
-copper accent, while Catppuccin Mocha shares the same alternate palette. The
+copper accent in Dark and Light and shares six alternate palettes with Resonant. The
 interface puts source review, metadata correction and export decisions in the
 order people need them.
 
@@ -87,8 +87,8 @@ replace that folder, Jacket says so before the user applies the change.
 
 ## Appearance
 
-Three compiled presets cover Jacket Dark, Jacket Light and Catppuccin Mocha.
-The theme chooser previews each palette before selection. Custom themes use
+The theme chooser shows eight numbered previews in two rows. Click a preview
+or press its number to apply the palette. Custom themes use
 Resonant v2's version 1 TOML format; the validated definition is embedded in the
 application preference so the original file can move or be deleted. Imports
 reject unknown fields, unsupported versions, malformed colors, oversized files

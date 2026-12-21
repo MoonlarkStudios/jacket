@@ -1,7 +1,7 @@
 # Jacket screenshots
 
-These screenshots show the native iced app on Linux/Wayland with fictional music
-and queue entries. Example mode disables downloads.
+These screenshots show the native iced app on Linux/Wayland and macOS with
+fictional music and queue entries. Example mode disables downloads.
 
 ![Find music in Jacket Dark](native-catalog-dark.png)
 
@@ -13,6 +13,7 @@ and queue entries. Example mode disables downloads.
 | [Song details and cover controls](native-song-dark.png) | Jacket Dark | 1180 × 800 |
 | [Album review and track selection](native-album-compact-light.png) | Jacket Light | 600 × 600 |
 | [Download defaults](native-settings-dark.png) | Jacket Dark | 600 × 600 |
+| [Choose a color theme](native-appearance-evergreen.png) | Evergreen | 600 × 600 |
 | [Optional music library](native-library-dark.png) | Jacket Dark | 600 × 600 |
 | [One-time destination](native-location-light.png) | Jacket Light | 600 × 600 |
 | [Export preview and filenames](native-export-preview-dark.png) | Jacket Dark | 1180 × 800 |

@@ -1,13 +1,25 @@
 # Jacket themes
 
-**Settings → Appearance** switches between Jacket Dark, Jacket Light and
-Catppuccin Mocha. Appearance changes apply to the entire interface, including
-fields, menus, previews, editors and artwork controls. They preserve the current
-review, selected tracks, edits and active operation.
+Open **Settings → Appearance** to preview all eight themes. Click a card or
+press its number to apply the palette. The active preset has an outline and
+a **Selected** label. Switching preserves the review, selected tracks, edits
+and active operation.
 
-Dark and Light share Resonant v2's charcoal and neutral surface hierarchy, with
-Jacket's copper accent. Mocha uses the shared Catppuccin colors. Geist typography
-and the same semantic control roles keep the two products visually related.
+| Key | Theme | TOML `base` |
+| --- | --- | --- |
+| 1 | Jacket Dark (default) | `dark` |
+| 2 | Jacket Light | `light` |
+| 3 | Catppuccin Mocha | `catppuccin_mocha` |
+| 4 | Catppuccin Latte | `catppuccin_latte` |
+| 5 | Evergreen | `evergreen` |
+| 6 | Ember | `ember` |
+| 7 | Parchment | `parchment` |
+| 8 | Tokyo Night | `tokyo_night` |
+
+Jacket Dark and Light keep their copper accents. The other six presets match
+Resonant v2 across all 28 color roles. Mocha and Latte use the
+[Catppuccin palettes](https://catppuccin.com/palette/). Tokyo Night uses the
+[Night palette](https://github.com/tokyo-night/tokyo-night-vscode-theme#color-palette).
 
 Choose **Load theme file…** to import a TOML definition. Jacket validates the
 complete file before replacing the current theme. Cancelling or importing an
@@ -17,7 +29,7 @@ remove the selected appearance.
 
 ## Theme format
 
-Jacket accepts Resonant v2's version 1 semantic theme format:
+Jacket accepts Resonant v2's version 1 semantic theme format.
 
 ```toml
 version = 1
@@ -29,7 +41,7 @@ accent_text = "#101C28"
 selection = "#A7D9FF"
 ```
 
-`base` is `dark`, `light`, or `catppuccin_mocha`. Omitted colors inherit that
+Set `base` to any identifier in the table above. Omitted colors inherit that
 preset. Definitions do not include other files or run code. Files must contain
 UTF-8 text and be at most 64 KiB.
 
@@ -55,13 +67,11 @@ control text and secondary labels, and at least 3:1 for interactive boundaries
 against their actual surfaces. The operating system owns native window chrome
 and file dialogs; these remain outside the application's theme palette.
 
-
 ## Keyboard controls
 
 Open **Settings → Appearance** or press Ctrl/Cmd+Shift+, to open the theme chooser.
-While Appearance is open, 1 selects Dark, 2 selects Light and 3 selects Mocha.
-Escape returns to the workspace. Switching
-palettes does not discard an open review or stop a download.
+The **1–8** shortcuts apply only in Appearance. Tab moves between available
+choices. Enter or Space applies a focused theme. Escape returns to the workspace.
 
 Metadata forms focus the first editable field when opened. Tab and Shift+Tab move
 between fields, and Ctrl/Cmd+S applies the form. Invalid values keep the form open

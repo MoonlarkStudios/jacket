@@ -504,6 +504,38 @@ fn close_waits_for_pending_review_and_appearance_writes_before_final_flush() {
 }
 
 #[test]
+fn theme_shortcuts_only_apply_in_appearance_and_every_preset_restores() {
+    use crate::theme::{Colors, Preset, Selection};
+    let (_root, desktop) = desktop();
+    let mut app = app(desktop.clone());
+    let review = app.review.as_ref().expect("review").identity();
+    let shortcut = Message::ThemeShortcut(Preset::TokyoNight);
+    let _ = app.update(shortcut.clone());
+    assert_eq!(app.appearance.theme, Selection::default());
+    let _ = app.update(Message::OpenPanel(Panel::Appearance));
+    app.dialog_open = true;
+    let _ = app.update(shortcut);
+    assert_eq!(app.appearance.theme, Selection::default());
+    app.dialog_open = false;
+    for (index, preset) in Preset::ALL.into_iter().enumerate() {
+        let key = (index + 1).to_string();
+        let choice = Preset::shortcut(&key).expect("numbered theme card");
+        let _ = app.update(Message::ThemeShortcut(choice));
+        assert_eq!(app.panel, Panel::Appearance);
+        assert_eq!(app.theme.colors, Colors::preset(preset));
+        super::persistence::write_appearance(&desktop, &app.appearance).expect("save theme");
+        assert_eq!(
+            read_appearance(&desktop).expect("restore theme").theme,
+            Selection::Preset { preset }
+        );
+        assert_eq!(
+            app.review.as_ref().expect("review retained").identity(),
+            review
+        );
+    }
+}
+
+#[test]
 fn legacy_appearance_migrates_explicit_light_and_dark_choices() {
     use crate::theme::{Preset, Selection};
     let (_root, desktop) = desktop();

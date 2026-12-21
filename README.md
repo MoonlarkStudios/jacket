@@ -157,10 +157,12 @@ wide windows and below it in narrow ones. A single song has its own view for
 tags and artwork. Choose **Options…** to set the output type, format, and name,
 then **Preview files** to check artwork, tags, and filenames before saving.
 
-Choose **Settings → Appearance** to select Jacket Dark, Jacket Light or Catppuccin
-Mocha, or load a custom TOML theme. Theme definitions use Resonant v2's version 1
-semantic format. Imported definitions are retained with the application settings;
-changing appearance preserves the review and export state. See [themes](docs/themes.md)
+Open **Settings → Appearance** to preview eight themes. Click a card or press
+**1–8** to switch. Jacket Dark and Jacket Light keep their copper accents.
+Catppuccin Mocha, Catppuccin Latte, Evergreen, Ember, Parchment and Tokyo Night
+share their palettes with Resonant v2. Both apps accept version 1 TOML themes.
+Jacket saves imported definitions in its settings. Switching themes preserves
+the review and export state. See [themes](docs/themes.md)
 and the [native UI redesign](docs/ui-redesign.md). The latest artwork, editing and
 export checks are recorded in the [workflow pass](docs/native-workflow-verification.md).
 
