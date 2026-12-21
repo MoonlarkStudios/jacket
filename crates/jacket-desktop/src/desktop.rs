@@ -331,6 +331,10 @@ impl Desktop {
     pub fn pending_export(&self) -> Option<Recovery> {
         recovery::latest(&self.jobs_root())
     }
+    pub(crate) fn recovery_lease(&self) -> Result<Lease, String> {
+        Lease::acquire(&self.0.admission)
+    }
+
     pub fn dismiss_recovery(&self, id: &str) -> Result<(), String> {
         let _lease = Lease::acquire(&self.0.admission)?;
         recovery::dismiss(&self.jobs_root(), id).map_err(|error| error.to_string())
@@ -579,7 +583,7 @@ impl Desktop {
         Ok(record)
     }
 
-    fn export_paths(
+    pub(crate) fn export_paths(
         record: &Recovery,
     ) -> Result<(PathBuf, Option<audio_engine::OrganizedOutput>), String> {
         if !recovery::valid_job_id(&record.job_id) {

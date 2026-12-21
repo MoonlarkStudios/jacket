@@ -63,11 +63,25 @@ pub fn preview(desktop: &Desktop, url: &str, scale: f32) -> Result<Raster, Strin
     Raster::decode(&bytes, scale)
 }
 
+pub fn download_cover(plan: &ExportPlan) -> Option<String> {
+    if matches!(plan.artwork_mode, ArtworkMode::Shared) {
+        if let Some(asset) = &plan.shared_artwork_asset {
+            return Some(format!("owned-cover:{asset}"));
+        }
+    }
+    preview_url(plan).map(str::to_owned)
+}
+
 pub fn thumbnail(
     desktop: &Desktop,
     url: &str,
     shape: ThumbnailShape,
 ) -> Result<iced::widget::image::Handle, String> {
+    if let Some(asset) = url.strip_prefix("owned-cover:") {
+        let bytes =
+            std::fs::read(desktop.artwork_path(asset)?).map_err(|error| error.to_string())?;
+        return raster::thumbnail(&bytes, shape);
+    }
     raster::thumbnail(&desktop.artwork_thumbnail(url)?, shape)
 }
 

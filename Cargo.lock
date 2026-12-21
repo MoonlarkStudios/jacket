@@ -304,7 +304,7 @@ dependencies = [
  "hex",
  "libc",
  "lofty",
- "ogg_pager 0.7.2",
+ "ogg_pager",
  "reqwest",
  "serde",
  "serde_json",
@@ -2168,7 +2168,7 @@ dependencies = [
  "flate2",
  "lofty_attr",
  "log",
- "ogg_pager 0.8.0",
+ "ogg_pager",
  "paste",
 ]
 
@@ -2796,15 +2796,6 @@ dependencies = [
  "objc2 0.5.3",
  "objc2-core-location",
  "objc2-foundation 0.2.2",
-]
-
-[[package]]
-name = "ogg_pager"
-version = "0.7.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d36b1d6964c3ac92b7aea701057e02b6b91143d70d83b20abf75a231a3c0216"
-dependencies = [
- "byteorder",
 ]
 
 [[package]]

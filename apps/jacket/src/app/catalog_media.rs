@@ -87,13 +87,26 @@ impl App {
         let browsing = self.panel == Panel::Workspace
             && catalog.visible
             && (!catalog.search_home() || catalog.query.trim() == catalog.searched);
-        if !browsing && !selected {
+        let activity = self.downloads.is_open() && self.downloads.storage.is_none();
+        if !browsing && !selected && !activity {
             return Task::none();
         }
         let Some(desktop) = self.desktop.clone() else {
             return Task::none();
         };
-        let mut urls: Vec<_> = if !browsing {
+        let mut urls: Vec<_> = if activity {
+            let limit = if self.downloads.surface == super::DownloadSurface::Dropdown {
+                3
+            } else {
+                CACHE_SIZE
+            };
+            self.downloads
+                .ordered()
+                .take(limit)
+                .filter_map(|item| crate::artwork::download_cover(&item.recipe.plan))
+                .map(|key| (key, ThumbnailShape::Square))
+                .collect()
+        } else if !browsing {
             Vec::new()
         } else if let Some(album) = catalog.album() {
             album
@@ -143,7 +156,7 @@ impl App {
                 .map(|(url, shape)| (url.to_owned(), shape))
                 .collect()
         };
-        if selected {
+        if selected && !activity {
             urls.extend(
                 self.selection
                     .items

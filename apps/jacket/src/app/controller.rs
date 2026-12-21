@@ -157,6 +157,7 @@ impl App {
                 Message::PrimaryAction | Message::Save | Message::SaveAs | Message::Preview => {
                     return Task::none();
                 }
+                Message::OpenPanel(panel) if panel.settings() && self.panel.settings() => {}
                 Message::FocusSource | Message::OpenPanel(_) => {
                     self.downloads.dismiss();
                 }
@@ -612,6 +613,11 @@ impl App {
                     return self.close_location();
                 }
                 self.settings_draft = None;
+                if self.panel.settings() && self.downloads.is_open() {
+                    self.panel = Panel::Workspace;
+                    return iced::widget::operation::focus("download-access")
+                        .chain(super::focus::reveal());
+                }
                 if self.panel == Panel::Crop && self.crop_return_to_cover {
                     self.crop_return_to_cover = false;
                     self.crop_source = None;
@@ -932,13 +938,8 @@ impl App {
             }
             Message::TestAccess if self.selected_profile_active() && !self.busy() => {
                 if let Some(desktop) = &self.desktop {
-                    match SourceLink::parse(&self.url) {
-                        Ok(link) => {
-                            self.admit(desktop.test_access(
-                                link.target(self.intent).to_owned(),
-                                self.auth.clone(),
-                            ))
-                        }
+                    match self.access_target() {
+                        Ok(target) => self.admit(desktop.test_access(target, self.auth.clone())),
                         Err(error) => self.error = Some(error),
                     }
                 }
