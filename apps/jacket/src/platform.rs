@@ -6,38 +6,25 @@
 /// current worker before iced destroys the window. Repeated calls are harmless.
 #[cfg(target_os = "macos")]
 pub fn window_ready() {
-    use objc2::sel;
+    use objc2::{sel, MainThreadMarker};
     use objc2_app_kit::NSApplication;
-    use objc2_foundation::MainThreadMarker;
 
     let Some(marker) = MainThreadMarker::new() else {
         return;
     };
-    let app = NSApplication::sharedApplication(marker);
-
-    // SAFETY: the marker proves this is AppKit's main thread. Every receiver is
-    // a typed, retained object obtained from the live application menu, and the
-    // arrays remain retained during iteration. Updating item actions does not
-    // change either array. A nil target dispatches the standard performClose:
-    // selector through AppKit's responder chain to the current native window.
-    unsafe {
-        let Some(main_menu) = app.mainMenu() else {
-            return;
+    let Some(main_menu) = NSApplication::sharedApplication(marker).mainMenu() else {
+        return;
+    };
+    for menu_item in main_menu.itemArray().iter() {
+        let Some(menu) = menu_item.submenu() else {
+            continue;
         };
-        let menus = main_menu.itemArray();
-        for menu_index in 0..menus.len() {
-            let Some(menu_item) = menus.get(menu_index) else {
-                continue;
-            };
-            let Some(menu) = menu_item.submenu() else {
-                continue;
-            };
-            let entries = menu.itemArray();
-            for entry_index in 0..entries.len() {
-                let Some(entry) = entries.get(entry_index) else {
-                    continue;
-                };
-                if entry.action() == Some(sel!(terminate:)) {
+        for entry in menu.itemArray().iter() {
+            if entry.action() == Some(sel!(terminate:)) {
+                // SAFETY: On the main thread, a nil target dispatches the standard
+                // performClose: action through AppKit's responder chain. Changing
+                // the target and action leaves the menu arrays intact.
+                unsafe {
                     entry.setTarget(None);
                     entry.setAction(Some(sel!(performClose:)));
                 }
