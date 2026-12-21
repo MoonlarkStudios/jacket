@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-THEMES = ('dark', 'light', 'mocha')
+THEMES = ('dark', 'light', 'mocha', 'latte', 'evergreen', 'ember', 'parchment', 'tokyo-night')
 ALBUM_PANELS = (
     None, 'preview', 'settings', 'appearance', 'options', 'editor', 'bulk', 'crop',
     'shared-tags', 'track-order', 'location', 'access', 'advanced',

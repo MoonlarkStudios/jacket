@@ -4,112 +4,103 @@ use crate::app::{App, Message, Panel, SettingsAction};
 use crate::settings::BrowserChoice;
 use crate::style;
 use crate::theme::{Colors, Preset, Selection};
-use iced::widget::{button, checkbox, column, container, pick_list, row, rule, space, text};
+use iced::widget::{button, checkbox, column, container, grid, pick_list, row, rule, space, text};
 use iced::{Alignment, Border, Element, Length};
 use jacket_desktop::downloader_updates::Mode;
 
 pub fn appearance(app: &App) -> Element<'_, Message> {
-    let presentation = app.presentation();
-    let mut body = column![
-        section_title(&app.appearance.theme.label()),
-        row(Preset::ALL.map(|preset| theme_card(app, preset)))
-            .spacing(12)
-            .width(Length::Fill)
-    ]
-    .spacing(20)
-    .width(Length::Fill);
-
-    body = body.push(
-        text("Press 1 for Dark, 2 for Light or 3 for Mocha.")
-            .size(13)
-            .color(presentation.colors.text_muted),
-    );
-    if let Selection::Custom { name, .. } = &app.appearance.theme {
-        body = body.push(
-            container(
-                column![
-                    text("CUSTOM THEME")
-                        .size(10)
-                        .color(presentation.colors.text_muted),
-                    text(name).size(14).font(style::semibold()),
-                ]
-                .spacing(6)
-                .width(Length::Fill),
-            )
-            .padding(14)
-            .width(Length::Fill)
-            .style(move |_| presentation.panel()),
-        );
-    }
-
-    body.push(rule::horizontal(1).style(presentation.line()))
-        .push(
-            row![
-                column![
-                    section_title("Custom theme"),
-                    text("Choose a Jacket or Resonant v2 TOML file.")
-                        .size(13)
-                        .color(presentation.colors.text_muted),
-                ]
-                .spacing(5)
-                .width(Length::Fill),
-                components::action(
-                    presentation,
-                    "import-theme",
-                    "Load theme file…",
-                    (!app.dialog_open).then_some(Message::ImportTheme),
-                    Emphasis::Secondary
-                )
+    let p = app.presentation();
+    let cards = Preset::ALL
+        .into_iter()
+        .enumerate()
+        .map(|(index, preset)| theme_card(app, preset, index + 1));
+    let description = match &app.appearance.theme {
+        Selection::Custom { .. } => app.appearance.theme.label(),
+        Selection::Preset { .. } => "Choose a Jacket or Resonant TOML file.".into(),
+    };
+    column![
+        row![
+            section_title("Color theme"),
+            space::horizontal(),
+            text("Press 1–8 to switch themes")
+                .size(12)
+                .color(p.colors.text_muted),
+        ]
+        .align_y(Alignment::Center),
+        grid(cards).columns(4).spacing(8).height(Length::Shrink),
+        rule::horizontal(1).style(p.line()),
+        row![
+            column![
+                section_title("Custom theme"),
+                text(description)
+                    .size(13)
+                    .wrapping(text::Wrapping::WordOrGlyph)
+                    .color(p.colors.text_muted),
             ]
-            .spacing(10)
-            .align_y(Alignment::Center),
-        )
-        .into()
+            .spacing(5)
+            .width(Length::Fill),
+            components::action(
+                p,
+                "import-theme",
+                "Load theme file…",
+                (!app.dialog_open).then_some(Message::ImportTheme),
+                Emphasis::Secondary,
+            )
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center),
+    ]
+    .spacing(14)
+    .into()
 }
 
-fn theme_card(app: &App, preset: Preset) -> Element<'_, Message> {
-    let presentation = app.presentation();
-    let selected =
-        matches!(&app.appearance.theme, Selection::Preset { preset: active } if *active == preset);
+fn theme_card(app: &App, preset: Preset, number: usize) -> Element<'static, Message> {
+    let p = app.presentation();
+    let selected = app.appearance.theme == Selection::Preset { preset };
     let sample = Colors::preset(preset);
-    let preview = column![
+    let strip = |color: iced::Color, width, height: u32| {
         container(space())
-            .width(Length::Fill)
-            .height(13)
-            .style(move |_| presentation.surface(sample.chrome)),
+            .width(width)
+            .height(height)
+            .style(move |_| container::Style {
+                background: Some(color.into()),
+                border: iced::border::rounded(2),
+                ..container::Style::default()
+            })
+    };
+    let preview = column![
         container(
             row![
-                container(space())
-                    .width(25)
-                    .height(30)
-                    .style(move |_| presentation.surface(sample.accent)),
+                text(number.to_string()).size(11).color(sample.text_muted),
+                space::horizontal(),
+                selected.then(|| text("Selected").size(11).color(sample.text)),
+            ]
+            .align_y(Alignment::Center)
+        )
+        .padding([3, 8])
+        .width(Length::Fill)
+        .style(move |_| p.surface(sample.chrome)),
+        container(
+            row![
+                strip(sample.accent, Length::Fixed(22.0), 22),
                 column![
-                    container(space())
-                        .width(Length::Fill)
-                        .height(5)
-                        .style(move |_| presentation.surface(sample.text_muted)),
-                    container(space())
-                        .width(Length::Fill)
-                        .height(5)
-                        .style(move |_| presentation.surface(sample.raised)),
-                    container(space())
-                        .width(Length::Fill)
-                        .height(5)
-                        .style(move |_| presentation.surface(sample.raised)),
+                    strip(sample.text, Length::Fill, 4),
+                    row![
+                        strip(sample.text_muted, Length::FillPortion(2), 3),
+                        space::horizontal()
+                    ],
+                    strip(sample.raised, Length::Fill, 4),
                 ]
-                .spacing(6)
+                .spacing(4)
                 .width(Length::Fill),
             ]
             .spacing(8)
             .align_y(Alignment::Center),
         )
-        .padding(10)
+        .padding(8)
         .width(Length::Fill)
-        .height(57)
-        .style(move |_| presentation.surface(sample.panel)),
-    ]
-    .width(Length::Fill);
-
+        .style(move |_| p.surface(sample.panel)),
+    ];
     let card = button(
         column![
             container(preview)
@@ -119,40 +110,36 @@ fn theme_card(app: &App, preset: Preset) -> Element<'_, Message> {
                     border: Border {
                         color: sample.border,
                         width: 1.0,
-                        radius: 4.0.into()
+                        radius: 4.0.into(),
                     },
                     ..container::Style::default()
                 }),
-            text(preset.to_string()).size(12).font(style::semibold()),
-            text(if selected { "Selected" } else { "Apply" })
-                .size(11)
-                .color(if selected {
-                    presentation.colors.accent
-                } else {
-                    presentation.colors.text_muted
-                }),
+            text(preset.to_string())
+                .size(12)
+                .font(style::semibold())
+                .width(Length::Fill)
+                .center(),
         ]
-        .spacing(7)
-        .width(Length::Fill),
+        .spacing(6),
     )
-    .padding(10)
+    .padding(7)
     .width(Length::Fill)
-    .height(142)
     .style(move |_, status| button::Style {
         background: Some(
-            if matches!(status, button::Status::Hovered | button::Status::Pressed) {
-                presentation.derived.hover
-            } else {
-                presentation.colors.panel
+            match status {
+                button::Status::Hovered => p.derived.hover,
+                button::Status::Pressed => p.derived.pressed,
+                _ if selected => p.derived.selection_fill,
+                _ => p.colors.background,
             }
             .into(),
         ),
-        text_color: presentation.colors.text,
+        text_color: p.colors.text,
         border: Border {
             color: if selected {
-                presentation.colors.accent
+                p.colors.accent
             } else {
-                presentation.colors.border
+                p.colors.border
             },
             width: if selected { 2.0 } else { 1.0 },
             radius: 7.0.into(),
@@ -163,7 +150,7 @@ fn theme_card(app: &App, preset: Preset) -> Element<'_, Message> {
         format!("theme-{preset}"),
         card,
         (!selected && !app.dialog_open).then_some(Message::ThemePreset(preset)),
-        presentation.colors.accent,
+        p.colors.accent,
     )
 }
 
@@ -491,4 +478,70 @@ fn section_title(title: &str) -> Element<'static, Message> {
         .size(16)
         .font(style::semibold())
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{theme_card, App, Message, Preset, Selection};
+    use iced::advanced::{clipboard, layout, renderer::Headless as _, widget::Tree, Layout, Shell};
+    use iced::{keyboard, mouse, Event, Font, Pixels, Rectangle, Renderer, Size};
+
+    #[test]
+    fn preview_cards_apply_the_same_preset_by_click_and_keyboard() {
+        let renderer = iced::futures::executor::block_on(Renderer::new(
+            Font::DEFAULT,
+            Pixels(13.0),
+            Some("tiny-skia"),
+        ))
+        .expect("software renderer");
+        let (mut app, _) = App::new();
+        app.appearance.theme = Selection::Custom {
+            name: "Studio".into(),
+            source: include_str!("../../../../assets/themes/studio.toml").into(),
+        };
+        let bounds = Rectangle::with_size(Size::new(124.0, 120.0));
+        for (index, preset) in Preset::ALL.into_iter().enumerate() {
+            let mut card = theme_card(&app, preset, index + 1);
+            let mut tree = Tree::new(&card);
+            let node = card.as_widget_mut().layout(
+                &mut tree,
+                &renderer,
+                &layout::Limits::new(Size::ZERO, bounds.size()),
+            );
+            let mut messages = Vec::new();
+            let enter = keyboard::Key::Named(keyboard::key::Named::Enter);
+            // The click also focuses this card. Enter should activate it again.
+            for event in [
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+                Event::Keyboard(keyboard::Event::KeyPressed {
+                    key: enter.clone(),
+                    modified_key: enter,
+                    physical_key: keyboard::key::Physical::Code(keyboard::key::Code::Enter),
+                    location: keyboard::Location::Standard,
+                    modifiers: keyboard::Modifiers::NONE,
+                    text: None,
+                    repeat: false,
+                }),
+            ] {
+                card.as_widget_mut().update(
+                    &mut tree,
+                    &event,
+                    Layout::new(&node),
+                    mouse::Cursor::Available(node.bounds().center()),
+                    &renderer,
+                    &mut clipboard::Null,
+                    &mut Shell::new(&mut messages),
+                    &bounds,
+                );
+            }
+            assert!(
+                matches!(messages.as_slice(),
+                    [Message::ThemePreset(clicked), Message::ThemePreset(pressed)]
+                        if *clicked == preset && *pressed == preset
+                ),
+                "{preset}"
+            );
+        }
+    }
 }

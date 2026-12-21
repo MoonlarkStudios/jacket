@@ -13,10 +13,33 @@ pub enum Preset {
     Dark,
     Light,
     CatppuccinMocha,
+    CatppuccinLatte,
+    Evergreen,
+    Ember,
+    Parchment,
+    TokyoNight,
 }
 
 impl Preset {
-    pub const ALL: [Self; 3] = [Self::Dark, Self::Light, Self::CatppuccinMocha];
+    pub const ALL: [Self; 8] = [
+        Self::Dark,
+        Self::Light,
+        Self::CatppuccinMocha,
+        Self::CatppuccinLatte,
+        Self::Evergreen,
+        Self::Ember,
+        Self::Parchment,
+        Self::TokyoNight,
+    ];
+
+    pub fn shortcut(key: &str) -> Option<Self> {
+        let [digit] = key.as_bytes() else {
+            return None;
+        };
+        Self::ALL
+            .get(usize::from(digit.checked_sub(b'1')?))
+            .copied()
+    }
 }
 
 impl std::fmt::Display for Preset {
@@ -25,6 +48,11 @@ impl std::fmt::Display for Preset {
             Self::Dark => "Jacket Dark",
             Self::Light => "Jacket Light",
             Self::CatppuccinMocha => "Catppuccin Mocha",
+            Self::CatppuccinLatte => "Catppuccin Latte",
+            Self::Evergreen => "Evergreen",
+            Self::Ember => "Ember",
+            Self::Parchment => "Parchment",
+            Self::TokyoNight => "Tokyo Night",
         })
     }
 }
@@ -95,7 +123,10 @@ impl Selection {
 }
 
 macro_rules! semantic_colors {
-    ($($name:ident: $dark:expr => $light:expr => $mocha:expr),+ $(,)?) => {
+    ($($name:ident: [
+        $dark:expr, $light:expr, $mocha:expr, $latte:expr,
+        $evergreen:expr, $ember:expr, $parchment:expr, $tokyo:expr
+    ]),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, PartialEq)]
         pub struct Colors { $(pub $name: Color),+ }
 
@@ -109,6 +140,11 @@ macro_rules! semantic_colors {
                     Preset::Dark => Self { $($name: rgb($dark)),+ },
                     Preset::Light => Self { $($name: rgb($light)),+ },
                     Preset::CatppuccinMocha => Self { $($name: rgb($mocha)),+ },
+                    Preset::CatppuccinLatte => Self { $($name: rgb($latte)),+ },
+                    Preset::Evergreen => Self { $($name: rgb($evergreen)),+ },
+                    Preset::Ember => Self { $($name: rgb($ember)),+ },
+                    Preset::Parchment => Self { $($name: rgb($parchment)),+ },
+                    Preset::TokyoNight => Self { $($name: rgb($tokyo)),+ },
                 }
             }
 
@@ -125,34 +161,35 @@ macro_rules! semantic_colors {
 // The shared schema lets the same theme file work in Jacket and Resonant.
 // Track/audio roles are retained even though Jacket does not draw a timeline.
 semantic_colors! {
-    background: 0x151619 => 0xf8f7f4 => 0x1e1e2e,
-    chrome: 0x101113 => 0xffffff => 0x11111b,
-    panel: 0x1e2024 => 0xffffff => 0x181825,
-    raised: 0x292c31 => 0xeeeae5 => 0x313244,
-    border: 0x35373c => 0xdcd8d1 => 0x45475a,
-    text: 0xf4f2ef => 0x262524 => 0xcdd6f4,
-    text_muted: 0xaeb0b8 => 0x605e5b => 0xa6adc8,
-    accent: 0xffa875 => 0x9d431c => 0xcba6f7,
-    accent_strong: 0xffa875 => 0x9d431c => 0xcba6f7,
-    accent_text: 0x20140d => 0xffffff => 0x1e1e2e,
-    success: 0x83d5ab => 0x206842 => 0xa6e3a1,
-    warning: 0xffa94d => 0xa1560a => 0xf9e2af,
-    danger: 0xff6b6b => 0xbf343b => 0xf38ba8,
-    grid: 0x2c2e33 => 0xdce1e3 => 0x45475a,
-    playhead: 0xff4444 => 0xc7363d => 0xf5e0dc,
-    selection: 0xffa875 => 0x9d431c => 0x89b4fa,
-    loop_region: 0x22b8cf => 0x08778b => 0x94e2d5,
-    annotation: 0x22b8cf => 0x08778b => 0xb4befe,
-    source: 0x22b8cf => 0x08778b => 0x94e2d5,
-    drums: 0xf59f00 => 0x9a5800 => 0xfab387,
-    bass: 0x339af0 => 0x226db3 => 0x89b4fa,
-    other: 0x51cf66 => 0x2b783d => 0xa6e3a1,
-    vocals: 0xf06595 => 0xb23868 => 0xf5c2e7,
-    keys: 0xcc5de8 => 0x8444a5 => 0xb4befe,
-    guitar: 0xfab005 => 0x8f6100 => 0xf2cdcd,
-    meter_low: 0x51cf66 => 0x2b783d => 0xa6e3a1,
-    meter_high: 0xfcc419 => 0xad7200 => 0xf9e2af,
-    meter_clip: 0xff6b6b => 0xc7363d => 0xf38ba8,
+    //              Dark      Light     Mocha     Latte     Evergreen Ember     Parchment Tokyo Night
+    background:    [0x151619, 0xf8f7f4, 0x1e1e2e, 0xeff1f5, 0x13261f, 0x251d1a, 0xfbf5e6, 0x1a1b26],
+    chrome:        [0x101113, 0xffffff, 0x11111b, 0xdce0e8, 0x091612, 0x130f0e, 0xece2ce, 0x101119],
+    panel:         [0x1e2024, 0xffffff, 0x181825, 0xe8ecf5, 0x0f1f1a, 0x1c1614, 0xf5ecd8, 0x16161e],
+    raised:        [0x292c31, 0xeeeae5, 0x313244, 0xe1e5ee, 0x20362d, 0x342823, 0xefe4ce, 0x24283b],
+    border:        [0x35373c, 0xdcd8d1, 0x45475a, 0xbcc0cc, 0x345146, 0x524035, 0xd2c4a7, 0x414868],
+    text:          [0xf4f2ef, 0x262524, 0xcdd6f4, 0x33354b, 0xf1f1dc, 0xf6e4ce, 0x292538, 0xc0caf5],
+    text_muted:    [0xaeb0b8, 0x605e5b, 0xa6adc8, 0x555870, 0xa8c1b3, 0xc8af99, 0x615b5a, 0xa9b1d6],
+    accent:        [0xffa875, 0x9d431c, 0xcba6f7, 0x8032e0, 0x79e2b3, 0xffad66, 0x454291, 0x7aa2f7],
+    accent_strong: [0xffa875, 0x9d431c, 0xcba6f7, 0x712ac8, 0x4cbd90, 0xe58b49, 0x383575, 0x7aa2f7],
+    accent_text:   [0x20140d, 0xffffff, 0x1e1e2e, 0xffffff, 0x072318, 0x29150a, 0xfffbf1, 0x101119],
+    success:       [0x83d5ab, 0x206842, 0xa6e3a1, 0x2f6d1e, 0xa9dc80, 0xb9d783, 0x326a45, 0x9ece6a],
+    warning:       [0xffa94d, 0xa1560a, 0xf9e2af, 0x8e5307, 0xf7ca77, 0xffd066, 0x8b510e, 0xe0af68],
+    danger:        [0xff6b6b, 0xbf343b, 0xf38ba8, 0xbf0d33, 0xff8c86, 0xff8280, 0xb52d39, 0xf7768e],
+    grid:          [0x2c2e33, 0xdce1e3, 0x45475a, 0xccd0da, 0x2b473c, 0x47362d, 0xe4d9c2, 0x363e58],
+    playhead:      [0xff4444, 0xc7363d, 0xf5e0dc, 0xd20f39, 0xff896c, 0x8de4ed, 0xbb3035, 0xff9e64],
+    selection:     [0xffa875, 0x9d431c, 0x89b4fa, 0x1e66f5, 0x79e2b3, 0xffbe72, 0x5352a2, 0x7aa2f7],
+    loop_region:   [0x22b8cf, 0x08778b, 0x94e2d5, 0x116e74, 0x9ecbff, 0x93cfc9, 0x217269, 0x73daca],
+    annotation:    [0x22b8cf, 0x08778b, 0xb4befe, 0x7833d8, 0xd4b4ff, 0xf2a0b4, 0x89466e, 0xbb9af7],
+    source:        [0x22b8cf, 0x08778b, 0x94e2d5, 0x0e6b71, 0x75ddc2, 0xffa566, 0x494889, 0x7dcfff],
+    drums:         [0xf59f00, 0x9a5800, 0xfab387, 0xa94107, 0xf4bd64, 0xf6ce67, 0x925503, 0xe0af68],
+    bass:          [0x339af0, 0x226db3, 0x89b4fa, 0x1b57d5, 0x83bdfb, 0x8fc5ee, 0x2260a0, 0x7aa2f7],
+    other:         [0x51cf66, 0x2b783d, 0xa6e3a1, 0x2e6e1f, 0xacd87a, 0xb3d680, 0x366d39, 0x9ece6a],
+    vocals:        [0xf06595, 0xb23868, 0xf5c2e7, 0xa72c86, 0xf698bf, 0xf38eaf, 0xa33261, 0xf7768e],
+    keys:          [0xcc5de8, 0x8444a5, 0xb4befe, 0x4d53c5, 0xc0a2fa, 0xc8a5ef, 0x764392, 0xbb9af7],
+    guitar:        [0xfab005, 0x8f6100, 0xf2cdcd, 0xb13541, 0xf1976e, 0xf88467, 0xaa4326, 0xff9e64],
+    meter_low:     [0x51cf66, 0x2b783d, 0xa6e3a1, 0x337321, 0x9bdb82, 0xabda86, 0x346f48, 0x9ece6a],
+    meter_high:    [0xfcc419, 0xad7200, 0xf9e2af, 0xac680d, 0xf7ca77, 0xffca59, 0x996105, 0xe0af68],
+    meter_clip:    [0xff6b6b, 0xc7363d, 0xf38ba8, 0xd20f39, 0xff7970, 0xff7465, 0xb52d39, 0xf7768e],
 }
 
 #[derive(Deserialize)]

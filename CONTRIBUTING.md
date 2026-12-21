@@ -145,7 +145,7 @@ application preference after validation. See [theme authoring](docs/themes.md).
 
 Run `mise run check`. For audio/tagging/export changes, also run
 `mise run test:media`. Native interface changes need a visual review and keyboard
-check at 600 × 600 and the 1180 × 800 default size in all three presets. Check focus, resize, scrolling, dialog
+check at 600 × 600 and the 1180 × 800 default size in all eight presets. Check focus, resize, scrolling, dialog
 cancellation, operation cancellation and closing while work is active. Record
 which platform and display path were exercised; headless checks alone do not
 establish desktop acceptance. Use the checklist in [native port](docs/native-port.md).
