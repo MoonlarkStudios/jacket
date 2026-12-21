@@ -102,16 +102,18 @@ release; existing documentation screenshots show the earlier album interface.
 ## 2. Prepare several recordings with confidence
 
 People can collect unrelated songs, albums and pasted links while browsing.
-Reviewing the selection prepares each source independently. An item retains
+A detail page and its selection entry share one editable draft. Each item keeps
 its metadata, artwork, order and track numbering. Repeated links stay distinct.
 The optional library organizes songs and album folders by effective music tags.
-Users can also choose a temporary destination for the whole selection.
+A one-time destination can be chosen per item.
 
-[Queue ownership and persistence](architecture.md#collected-sources) keep picks
-separate from an unfinished edit and from downloads in progress. The queue
-processes one download at a time. Failed lookups remain in the tray and failed
-downloads can be retried from Downloads. Review disk-space errors, interrupted
-jobs, access changes and missing destinations during platform qualification.
+[Queue ownership and persistence](architecture.md#collected-sources) preserve
+those decisions when an item moves to Downloads. The queue processes one job
+at a time. Failed lookups remain in the selection. Failed exports can be retried
+with a corrected destination or access setting. Clearing saved history and
+discarding temporary files are separate actions. Review disk-space errors,
+interrupted jobs, access changes and missing destinations during platform
+qualification.
 
 ## 3. Offer an explicit Resonant handoff
 

@@ -1,14 +1,28 @@
+mod activity;
+mod cleanup;
+mod repair;
+#[cfg(test)]
+mod tests;
+
+pub(crate) use activity::Group;
+pub(crate) use cleanup::Cleanup;
+use repair::Repair;
+
 use super::{persistence, App, Message, Panel};
 use audio_engine::ProgressEvent;
 use iced::advanced::widget::{operate, operation as widget_operation, Id, Operation};
 use iced::{widget::operation, Task};
 use jacket_core::CompletionIdentity;
 use jacket_desktop::{Download, Event, Job};
+use jacket_desktop::{RetainedId, RetainedJob};
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 pub(crate) const DOWNLOADS_PANEL_ID: &str = "downloads-panel";
 pub(crate) const DOWNLOADS_LIST_ID: &str = "downloads-list";
+
+type HistoryResults = Vec<(String, Result<(), String>)>;
 
 #[derive(Clone, Debug)]
 pub enum DownloadAction {
@@ -17,10 +31,22 @@ pub enum DownloadAction {
     Close,
     Cancel(String),
     Retry(String),
-    Remove(String),
+    Repair(String),
+    ChooseFolder,
+    FolderPicked(String, Result<Option<PathBuf>, String>),
+    Access,
+    UseCurrentAccess,
+    DismissRepair,
+    Storage,
+    Measured(Result<Vec<RetainedJob>, String>),
+    ClearHistory,
+    Delete(RetainedId),
+    Confirm,
+    Keep,
     Reveal(String),
-    Retried(String, Result<Box<Download>, String>),
-    Removed(String, Result<(), String>),
+    Changed(String, Result<Box<Download>, String>),
+    Deleted(RetainedId, Result<(), String>),
+    Cleared(Result<HistoryResults, String>),
     Revealed(Result<(), String>),
 }
 
@@ -51,45 +77,24 @@ pub struct Downloads {
     cancelling: bool,
     updating: BTreeSet<String>,
     notice: Option<(String, Instant)>,
+    pub repair: Option<Repair>,
+    pub storage: Option<Vec<RetainedJob>>,
+    pub measuring: bool,
+    pub confirm: Option<Cleanup>,
+    cleaning: bool,
+    finished_in_run: usize,
+    sample_active: Option<String>,
 }
 
 impl Downloads {
-    pub(super) fn example(&mut self, surface: DownloadSurface) {
-        use audio_engine::{AudioFormat, AuthOptions};
-        use jacket_desktop::recovery::Recovery;
-        let mut plan = jacket_core::Review::new(crate::example::album(), AudioFormat::Mp3)
-            .plan(AuthOptions::default())
-            .expect("fictional album has a valid plan");
-        for (id, title, stage) in [
-            ("example-1", "Room to breathe", "queued"),
-            ("example-2", "Along the River", "failed"),
-            ("example-3", "The Quiet Between", "complete"),
-        ] {
-            plan.title = title.into();
-            let mut recipe = Recovery::new(
-                id.into(),
-                plan.clone(),
-                format!("Music/The Paper Trails/{title}"),
-            );
-            recipe.progress.stage = stage.into();
-            if stage == "failed" {
-                recipe.error =
-                    Some("The connection dropped. Try again when you’re back online.".into());
-            }
-            self.insert(Download {
-                recipe,
-                result: None,
-                can_reveal: false,
-            });
-        }
-        self.surface = surface;
-    }
-
     pub fn is_open(&self) -> bool {
         self.surface != DownloadSurface::Closed
     }
 
     pub(super) fn dismiss(&mut self) -> DownloadSurface {
+        self.repair = None;
+        self.confirm = None;
+        self.storage = None;
         std::mem::take(&mut self.surface)
     }
 
@@ -110,11 +115,12 @@ impl Downloads {
     }
 
     pub fn writing(&self) -> bool {
-        !self.updating.is_empty()
+        self.cleaning || !self.updating.is_empty()
     }
 
     pub fn outstanding(&self) -> usize {
-        self.items.iter().filter(|item| item.waiting()).count() + usize::from(self.job.is_some())
+        self.items.iter().filter(|item| item.waiting()).count()
+            + usize::from(self.current().is_some())
     }
 
     pub(super) fn queued_notice(&mut self, label: String) {
@@ -164,9 +170,23 @@ impl App {
             Action::OpenPage if self.panel == Panel::Workspace => {
                 self.catalog.dismiss_song_menu();
                 self.downloads.surface = DownloadSurface::Page;
+                self.downloads.notice = None;
                 return operation::focus(self.downloads.initial_focus());
             }
             Action::Close if self.downloads.is_open() => {
+                if self.dialog_open {
+                    return Task::none();
+                }
+                if self.downloads.confirm.is_some() {
+                    return self.update_downloads(Action::Keep);
+                }
+                if self.downloads.storage.take().is_some() {
+                    self.downloads.error = None;
+                    return operation::focus("storage");
+                }
+                if self.downloads.repair.is_some() {
+                    return self.update_downloads(Action::DismissRepair);
+                }
                 let previous = self.downloads.dismiss();
                 let focus = operation::focus(self.downloads.initial_focus());
                 return if previous == DownloadSurface::Page {
@@ -178,8 +198,23 @@ impl App {
             Action::Cancel(id) if self.downloads.active() == Some(id.as_str()) => {
                 self.cancel_download();
             }
-            Action::Retry(id) => return self.change_download(id, false),
-            Action::Remove(id) => return self.change_download(id, true),
+            Action::Cancel(_)
+            | Action::Retry(_)
+            | Action::Repair(_)
+            | Action::ChooseFolder
+            | Action::FolderPicked(..)
+            | Action::Access
+            | Action::UseCurrentAccess
+            | Action::DismissRepair
+            | Action::Changed(..) => return self.repair_download(action),
+            Action::Storage
+            | Action::Measured(_)
+            | Action::ClearHistory
+            | Action::Delete(_)
+            | Action::Confirm
+            | Action::Keep
+            | Action::Deleted(..)
+            | Action::Cleared(_) => return self.cleanup_downloads(action),
             Action::Reveal(id) => {
                 if let Some(desktop) = self.desktop.clone() {
                     self.downloads.error = None;
@@ -189,61 +224,10 @@ impl App {
                     );
                 }
             }
-            Action::Retried(id, result) => {
-                self.downloads.updating.remove(&id);
-                match result {
-                    Ok(item) => self.downloads.insert(*item),
-                    Err(error) => self.downloads.error = Some(error),
-                }
-                if self.downloads.is_open() {
-                    return operation::focus(self.downloads.initial_focus());
-                }
-            }
-            Action::Removed(id, result) => {
-                self.downloads.updating.remove(&id);
-                match result {
-                    Ok(()) => self.downloads.items.retain(|item| item.recipe.job_id != id),
-                    Err(error) => self.downloads.error = Some(error),
-                }
-                if self.downloads.is_open() {
-                    return operation::focus(self.downloads.initial_focus());
-                }
-            }
             Action::Revealed(Err(error)) => self.downloads.error = Some(error),
             _ => {}
         }
         Task::none()
-    }
-
-    fn change_download(&mut self, id: String, remove: bool) -> Task<Message> {
-        use DownloadAction as Action;
-        let Some(desktop) = self.desktop.clone() else {
-            return Task::none();
-        };
-        if self.close_after_job
-            || self.downloads.active() == Some(id.as_str())
-            || !self
-                .downloads
-                .items
-                .iter()
-                .any(|item| item.recipe.job_id == id && (remove || item.retryable()))
-            || !self.downloads.updating.insert(id.clone())
-        {
-            return Task::none();
-        }
-        self.downloads.error = None;
-        let stored_id = id.clone();
-        if remove {
-            persistence::background(
-                move || desktop.remove_download(&stored_id),
-                move |result| Message::Downloads(Action::Removed(id, result)),
-            )
-        } else {
-            persistence::background(
-                move || desktop.retry_download(&stored_id).map(Box::new),
-                move |result| Message::Downloads(Action::Retried(id, result)),
-            )
-        }
     }
 
     pub(super) fn download_queued(
@@ -340,10 +324,19 @@ impl App {
             if !job.is_finished() {
                 return;
             }
+            self.downloads.finished_in_run += 1;
             self.downloads.job = None;
             self.downloads.cancelling = false;
         }
-        if self.close_after_job || self.loading || self.job.is_some() || self.example {
+        if self.downloads.outstanding() == 0 {
+            self.downloads.finished_in_run = 0;
+        }
+        if self.close_after_job
+            || self.loading
+            || self.job.is_some()
+            || self.example
+            || self.downloads.cleaning
+        {
             return;
         }
         let Some(desktop) = &self.desktop else {
@@ -367,6 +360,7 @@ impl App {
                 self.downloads.job = Some(job);
             }
             Err(error) => {
+                self.downloads.finished_in_run += 1;
                 item.recipe.progress.stage = "failed".into();
                 item.recipe.error = Some(error);
             }
