@@ -10,6 +10,7 @@ use crate::{Desktop, Job};
 use audio_engine::{ExportPlan, ExportResult, OrganizedOutput};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::{HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
 };
@@ -77,14 +78,73 @@ struct Receipt {
     published: Option<PublishedExport>,
 }
 
+#[derive(Default)]
+pub(crate) struct Queue {
+    active: Option<String>,
+    // The instance lease gives us a single writer. Index only immutable identities,
+    // since the worker can update progress and receipts outside the queue lock.
+    by_review: HashMap<CompletionIdentity, String>,
+    indexed: bool,
+}
+
+impl Queue {
+    fn reload(&mut self, root: &Path) -> Result<Vec<Download>, String> {
+        self.indexed = false;
+        self.by_review.clear();
+        check_directory(root)?;
+        let entries = match fs::read_dir(root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.indexed = true;
+                return Ok(Vec::new());
+            }
+            Err(error) => return Err(error.to_string()),
+        };
+        // Show readable jobs, but never cache a partial listing as complete.
+        self.indexed = true;
+        let mut items = Vec::new();
+        for entry in entries {
+            let Ok(entry) = entry else {
+                self.indexed = false;
+                continue;
+            };
+            if !entry
+                .file_name()
+                .to_str()
+                .is_some_and(recovery::valid_job_id)
+            {
+                continue;
+            }
+            match load(&entry.path()) {
+                Some(item) => items.push(item),
+                None => self.indexed = false,
+            }
+        }
+        // Operation identifiers order first by creation time, then by sequence.
+        items.sort_by(|first, second| first.recipe.job_id.cmp(&second.recipe.job_id));
+        for item in &items {
+            if let Some(identity) = &item.recipe.review_identity {
+                let previous = self
+                    .by_review
+                    .insert(identity.clone(), item.recipe.job_id.clone());
+                // If the newest copy is removed, an older one can still match.
+                if previous.is_some() {
+                    self.indexed = false;
+                }
+            }
+        }
+        Ok(items)
+    }
+}
+
 pub(crate) struct Claim {
     desktop: Desktop,
 }
 
 impl Drop for Claim {
     fn drop(&mut self) {
-        if let Ok(mut active) = self.desktop.download_claim().lock() {
-            *active = None;
+        if let Ok(mut queue) = self.desktop.download_queue() {
+            queue.active = None;
         }
     }
 }
@@ -101,19 +161,7 @@ impl Desktop {
     }
 
     pub fn downloads(&self) -> Result<Vec<Download>, String> {
-        let root = self.downloads_root();
-        check_directory(&root)?;
-        let entries = match fs::read_dir(&root) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(error.to_string()),
-        };
-        let mut items: Vec<_> = entries
-            .filter_map(|entry| load(&entry.ok()?.path()))
-            .collect();
-        // Operation identifiers order first by creation time, then by sequence.
-        items.sort_by(|first, second| first.recipe.job_id.cmp(&second.recipe.job_id));
-        Ok(items)
+        self.download_queue()?.reload(&self.downloads_root())
     }
 
     pub fn queue_download(
@@ -138,24 +186,18 @@ impl Desktop {
         &self,
         entries: Vec<SelectedDownload>,
     ) -> Result<Vec<SelectionResult>, String> {
-        let _guard = self
-            .download_claim()
-            .lock()
-            .map_err(|_| "Downloads is unavailable.")?;
-        let mut requested = std::collections::HashSet::new();
+        let mut requested = HashSet::new();
         for entry in &entries {
             entry.identity.validate()?;
             if !requested.insert(&entry.identity.session_id) {
                 return Err("Every selection entry needs a distinct identifier.".into());
             }
         }
-        let mut admitted = std::collections::HashMap::new();
-        for item in self.downloads()? {
-            if let Some(identity) = &item.recipe.review_identity {
-                if requested.contains(&identity.session_id) {
-                    admitted.insert(identity.clone(), item);
-                }
-            }
+        let mut queue = self.download_queue()?;
+        // A caller may enqueue before the first history load. Rebuild on the next
+        // submission if an I/O error left a recipe in an uncertain state.
+        if !queue.indexed {
+            queue.reload(&self.downloads_root())?;
         }
         let mut results = Vec::with_capacity(entries.len());
         for SelectedDownload {
@@ -164,25 +206,52 @@ impl Desktop {
             destination,
         } in entries
         {
-            let result = match admitted.remove(&identity) {
-                Some(item) => Ok(item),
-                None => self.admit(plan, destination, identity.clone()),
-            };
-            if result.is_ok() {
-                // Only a durable recipe may retire its own saved revision.
-                let _ = self.retire_queued_review(&identity);
+            let result = self.admit_or_reuse(&mut queue, plan, destination, &identity);
+            if result.is_err() {
+                queue.indexed = false;
             }
             results.push(SelectionResult { identity, result });
         }
+        // Only durable recipes may retire their saved revisions. Startup retries
+        // this cleanup if the review store is temporarily unavailable.
+        let _ = self.retire_queued_reviews(
+            results
+                .iter()
+                .filter(|entry| entry.result.is_ok())
+                .map(|entry| &entry.identity),
+        );
         Ok(results)
     }
 
-    fn admit(
+    fn admit_or_reuse(
         &self,
+        queue: &mut Queue,
         plan: ExportPlan,
         destination: DownloadDestination,
-        review: CompletionIdentity,
+        review: &CompletionIdentity,
     ) -> Result<Download, String> {
+        if let Some(id) = queue.by_review.get(review) {
+            let path = self.download_path(id)?;
+            match load(&path) {
+                Some(item) if item.recipe.review_identity.as_ref() == Some(review) => {
+                    return Ok(item);
+                }
+                None if path.try_exists().map_err(|error| error.to_string())? => {
+                    return Err("The existing download could not be read. Try again.".into());
+                }
+                _ => {}
+            }
+            // A stale hit can mean the job now belongs to another review.
+            // Refresh before admitting any more entries from this batch.
+            let history = queue.reload(&self.downloads_root())?;
+            if let Some(item) = history
+                .into_iter()
+                .rev()
+                .find(|item| item.recipe.review_identity.as_ref() == Some(review))
+            {
+                return Ok(item);
+            }
+        }
         let (path, organized) = match &destination {
             DownloadDestination::Picked(path) => {
                 if path
@@ -209,7 +278,7 @@ impl Desktop {
                 (output.path(), Some(output))
             }
         };
-        let mut recipe = Self::export_recipe(plan, path, organized, Some(review))?;
+        let mut recipe = Self::export_recipe(plan, path, organized, Some(review.clone()))?;
         let root = self.downloads_root();
         recovery::private_directory(&root).map_err(|error| error.to_string())?;
         crate::reviews::sync_directory(self.data_directory()).map_err(|error| error.to_string())?;
@@ -217,6 +286,9 @@ impl Desktop {
             recovery::job_directory(&root, &recipe.job_id).map_err(|error| error.to_string())?;
         recipe.save(&path).map_err(|error| error.to_string())?;
         crate::reviews::sync_directory(&root).map_err(|error| error.to_string())?;
+        queue
+            .by_review
+            .insert(review.clone(), recipe.job_id.clone());
         Ok(Download {
             recipe,
             result: None,
@@ -225,11 +297,8 @@ impl Desktop {
     }
 
     pub fn start_download(&self, id: &str) -> Result<Job, String> {
-        let mut active = self
-            .download_claim()
-            .lock()
-            .map_err(|_| "Downloads is unavailable.")?;
-        if active.is_some() {
+        let mut queue = self.download_queue()?;
+        if queue.active.is_some() {
             return Err("Wait for the active download to finish.".into());
         }
         let item = load(&self.download_path(id)?).ok_or("This download is no longer available.")?;
@@ -240,8 +309,8 @@ impl Desktop {
         if resume && item.recipe.plan.auth.managed_session.is_some() {
             return Err("Reconnect your session and queue a new review.".into());
         }
-        *active = Some(id.to_owned());
-        drop(active);
+        queue.active = Some(id.to_owned());
+        drop(queue);
         self.export_record(
             item.recipe,
             resume,
@@ -252,13 +321,10 @@ impl Desktop {
     }
 
     pub fn cancel_waiting_download(&self, id: &str) -> Result<Download, String> {
-        let active = self
-            .download_claim()
-            .lock()
-            .map_err(|_| "Downloads is unavailable.")?;
+        let queue = self.download_queue()?;
         let path = self.download_path(id)?;
         let mut item = load(&path).ok_or("This download is no longer available.")?;
-        if active.as_deref() == Some(id) || !item.waiting() {
+        if queue.active.as_deref() == Some(id) || !item.waiting() {
             return Err("This download is no longer waiting.".into());
         }
         item.recipe.progress.stage = "cancelled".into();
@@ -274,11 +340,8 @@ impl Desktop {
     }
 
     pub fn retry_with_changes(&self, id: &str, changes: RetryChanges) -> Result<Download, String> {
-        let active = self
-            .download_claim()
-            .lock()
-            .map_err(|_| "Downloads is unavailable.")?;
-        if active.as_deref() == Some(id) {
+        let queue = self.download_queue()?;
+        if queue.active.as_deref() == Some(id) {
             return Err("Wait for this download to stop first.".into());
         }
         let path = self.download_path(id)?;
@@ -326,11 +389,8 @@ impl Desktop {
     }
 
     fn remove_entry(&self, id: &str, removal: Removal) -> Result<(), String> {
-        let active = self
-            .download_claim()
-            .lock()
-            .map_err(|_| "Downloads is unavailable.")?;
-        if active.as_deref() == Some(id) {
+        let mut queue = self.download_queue()?;
+        if queue.active.as_deref() == Some(id) {
             return Err("Cancel this active download before removing it.".into());
         }
         let path = self.download_path(id)?;
@@ -346,8 +406,9 @@ impl Desktop {
         if changed {
             return Err("This download changed. Check Downloads and try again.".into());
         }
-        if let Some(identity) = item.recipe.review_identity {
-            self.retire_queued_review(&identity)?;
+        let identity = item.recipe.review_identity;
+        if let Some(identity) = &identity {
+            self.retire_queued_review(identity)?;
         }
         check_directory(&self.download_cache_root())?;
         let cache = recovery::job_directory(&self.download_cache_root(), id)
@@ -363,7 +424,13 @@ impl Desktop {
         }
         remove_dir(&path)
             .and_then(|()| crate::reviews::sync_directory(&self.downloads_root()))
-            .map_err(|error| error.to_string())
+            .map_err(|error| error.to_string())?;
+        if let Some(identity) = identity {
+            if queue.by_review.get(&identity).is_some_and(|job| job == id) {
+                queue.by_review.remove(&identity);
+            }
+        }
+        Ok(())
     }
 
     pub fn reveal_download(&self, id: &str) -> Result<(), String> {
@@ -540,6 +607,102 @@ mod tests {
         assert_eq!(original.recipe.output_path, first.recipe.output_path);
         assert!(retried[1].result.is_ok());
         assert_eq!(desktop.downloads().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn indexed_retries_use_current_disk_state_before_and_after_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let review = song("First");
+        let original = root.path().join("Original");
+        let item = queue(&desktop(root.path()), &review, original.clone());
+        let id = item.recipe.job_id;
+        let service = desktop(root.path());
+        let retry = || queue(&service, &review, root.path().join("Other"));
+
+        // A caller can enqueue before listing history on a fresh launch.
+        assert_eq!(retry().recipe.job_id, id);
+        let mut record = retry().recipe;
+        record.progress.stage = "failed".into();
+        record.error = Some("Interrupted".into());
+        record
+            .save_checkpoint(&service.download_path(&id).unwrap())
+            .unwrap();
+        let retried = retry();
+        assert!(retried.retryable());
+        assert_eq!(retried.recipe.error.as_deref(), Some("Interrupted"));
+        assert_eq!(retried.recipe.output_path, original.to_string_lossy());
+
+        service.remove_download(&id).unwrap();
+        let replacement = retry();
+        assert_ne!(replacement.recipe.job_id, id);
+        assert_eq!(retry().recipe.job_id, replacement.recipe.job_id);
+        assert_eq!(service.downloads().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_replaced_recipe_cannot_claim_a_different_review() {
+        let root = tempfile::tempdir().unwrap();
+        let service = desktop(root.path());
+        let review = song("First");
+        let mut record = queue(&service, &review, root.path().join("First")).recipe;
+        let path = service.download_path(&record.job_id).unwrap();
+        let other = song("Other");
+        record.review_identity = Some(other.identity());
+        record.save(&path).unwrap();
+
+        let next = queue(&service, &review, root.path().join("Second"));
+        assert_ne!(next.recipe.job_id, record.job_id);
+        assert_eq!(next.recipe.review_identity, Some(review.identity()));
+        assert_eq!(
+            load(&path).unwrap().recipe.review_identity,
+            record.review_identity
+        );
+        assert_eq!(
+            queue(&service, &other, root.path().join("Third"))
+                .recipe
+                .job_id,
+            record.job_id
+        );
+    }
+
+    #[test]
+    fn a_partial_history_scan_does_not_hide_a_restored_job() {
+        let root = tempfile::tempdir().unwrap();
+        let service = desktop(root.path());
+        let review = song("First");
+        let mut record = queue(&service, &review, root.path().join("First")).recipe;
+        let path = service.download_path(&record.job_id).unwrap();
+        fs::write(path.join("recovery.json"), b"unreadable").unwrap();
+        assert!(service
+            .queue_download(
+                review.plan(AuthOptions::default()).unwrap(),
+                DownloadDestination::Picked(root.path().join("Other")),
+                review.identity(),
+            )
+            .is_err());
+        assert!(service.downloads().unwrap().is_empty());
+        record.save(&path).unwrap();
+        let restored = queue(&service, &review, root.path().join("Other"));
+        assert_eq!(restored.recipe.job_id, record.job_id);
+        assert_eq!(service.downloads().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn removing_a_duplicate_restores_the_previous_job_for_that_revision() {
+        let root = tempfile::tempdir().unwrap();
+        let service = desktop(root.path());
+        let review = song("First");
+        let mut record = queue(&service, &review, root.path().join("First")).recipe;
+        let first = record.job_id.clone();
+        record.job_id = "newer".into();
+        record
+            .save(&service.download_path("newer").unwrap())
+            .unwrap();
+        assert_eq!(service.downloads().unwrap().len(), 2);
+        let retry = || queue(&service, &review, root.path().join("Other"));
+        assert_eq!(retry().recipe.job_id, "newer");
+        service.remove_download("newer").unwrap();
+        assert_eq!(retry().recipe.job_id, first);
     }
 
     #[test]
@@ -754,7 +917,7 @@ mod tests {
     fn retry_in_a_different_folder_leaves_the_library_and_other_jobs_alone() {
         let root = tempfile::tempdir().unwrap();
         let service = desktop(root.path());
-        let library = root.path().join("Music");
+        let library = root.path().canonicalize().unwrap().join("Music");
         fs::create_dir(&library).unwrap();
         let mut records = Vec::new();
         for title in ["One", "Two"] {
@@ -805,10 +968,11 @@ mod tests {
         let size = service.retained_jobs().unwrap()[0].bytes;
         assert!(size > 500);
         assert!(service.clear_saved_download(id).is_err());
-        *service.download_claim().lock().unwrap() = Some(id.clone());
+        service.download_queue().unwrap().active = Some(id.clone());
         assert!(service.retained_jobs().unwrap().is_empty());
         assert!(service.delete_retained(&entry).is_err());
-        *service.download_claim().lock().unwrap() = None;
+        assert!(service.retry_download(id).is_err());
+        service.download_queue().unwrap().active = None;
         service.retry_download(id).unwrap();
         assert!(service.delete_retained(&entry).is_err());
         assert!(cache.join("sample.mp3").exists());
@@ -818,6 +982,27 @@ mod tests {
         assert!(service.start_download(id).is_err());
         assert_eq!(service.retained_jobs().unwrap().len(), 1);
         assert!(service.retry_download(id).unwrap().waiting());
+    }
+
+    #[test]
+    fn storage_removal_releases_the_review_for_a_new_download() {
+        let root = tempfile::tempdir().unwrap();
+        let service = desktop(root.path());
+        let review = song("Retained");
+        let first = queue(&service, &review, root.path().join("First"));
+        let id = first.recipe.job_id;
+        service.cancel_waiting_download(&id).unwrap();
+        let retained = service.retained_jobs().unwrap().pop().unwrap();
+        assert_eq!(retained.id, RetainedId::Download(id.clone()));
+        service.delete_retained(&retained.id).unwrap();
+        assert!(!service
+            .download_queue()
+            .unwrap()
+            .by_review
+            .contains_key(&review.identity()));
+        let next = queue(&service, &review, root.path().join("Next"));
+        assert_ne!(next.recipe.job_id, id);
+        assert_eq!(service.downloads().unwrap().len(), 1);
     }
 
     #[test]

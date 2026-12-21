@@ -627,12 +627,18 @@ fn archive_reuses_sources_preserves_repeats_and_records_original_metadata() {
         serde_json::to_vec(&source).unwrap(),
     )
     .unwrap();
+    let artwork_url = "https://i.ytimg.com/vi/fixture/album.jpg";
+    let images = dir.path().join("images");
+    fs::create_dir(&images).unwrap();
+    let key = hex::encode(Sha256::digest(artwork_url.as_bytes()));
+    let cover = images.join(format!("{key}.jpg"));
+    make_cover(&tools, &cover);
     let track = Track {
         id: "fixture".into(),
         source_url: url.into(),
         uploader: "A channel".into(),
         duration: Some(0.25),
-        artwork_url: None,
+        artwork_url: Some(artwork_url.into()),
         source_metadata: Metadata {
             title: "Original title".into(),
             ..Metadata::default()
@@ -644,7 +650,7 @@ fn archive_reuses_sources_preserves_repeats_and_records_original_metadata() {
         source_url: "https://www.youtube.com/playlist?list=fixture".into(),
         mode: CollectionMode::Album,
         format: AudioFormat::Compatible,
-        artwork_mode: ArtworkMode::None,
+        artwork_mode: ArtworkMode::PerTrack,
         shared_artwork_url: None,
         shared_artwork_asset: None,
         shared_artwork_path: None,
@@ -666,7 +672,7 @@ fn archive_reuses_sources_preserves_repeats_and_records_original_metadata() {
     assert_eq!(result.track_count, 2);
     assert_eq!(events.last().unwrap().stage, "packaging");
     let mut zip = zip::ZipArchive::new(fs::File::open(&output).unwrap()).unwrap();
-    assert_eq!(zip.len(), 4);
+    assert_eq!(zip.len(), 6);
     let mut contents = String::new();
     zip.by_name(".._My album/manifest.json")
         .unwrap()
@@ -674,6 +680,15 @@ fn archive_reuses_sources_preserves_repeats_and_records_original_metadata() {
         .unwrap();
     let manifest: Value = serde_json::from_str(&contents).unwrap();
     assert_eq!(manifest["schemaVersion"], 1);
+    for (index, path) in ["artwork/01.jpg", "artwork/02.jpg"].iter().enumerate() {
+        assert_eq!(manifest["tracks"][index]["artworkPath"], *path);
+        let mut bytes = Vec::new();
+        zip.by_name(&format!(".._My album/{path}"))
+            .unwrap()
+            .read_to_end(&mut bytes)
+            .unwrap();
+        assert_eq!(bytes, fs::read(&cover).unwrap());
+    }
     assert_eq!(
         manifest["tracks"][0]["relativePath"],
         "07 - Björk _ Live.m4a"

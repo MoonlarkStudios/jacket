@@ -88,37 +88,59 @@ impl Store {
         root: &Path,
         identity: &CompletionIdentity,
     ) -> Result<bool, String> {
-        identity.validate()?;
-        let _guard = self.serial.lock().map_err(|_| unavailable())?;
-        let Some(mut record) = read(root)? else {
-            write(
-                root,
-                &Record {
-                    schema_version: SCHEMA_VERSION,
-                    session_id: identity.session_id.clone(),
-                    revision: identity.revision,
-                    retired_sessions: HashSet::new(),
-                    draft: None,
-                },
-            )?;
-            return Ok(true);
+        self.reconcile(root, std::iter::once(identity))
+    }
+
+    /// Reconcile durable downloads in order with a single review read and at
+    /// most one replacement. Replaying an unchanged queue requires no writes.
+    pub(crate) fn complete_exports<'a>(
+        &self,
+        root: &Path,
+        identities: impl IntoIterator<Item = &'a CompletionIdentity>,
+    ) -> Result<(), String> {
+        self.reconcile(root, identities.into_iter()).map(|_| ())
+    }
+
+    fn reconcile<'a>(
+        &self,
+        root: &Path,
+        identities: impl Iterator<Item = &'a CompletionIdentity>,
+    ) -> Result<bool, String> {
+        let mut identities = identities.peekable();
+        let Some(first) = identities.peek() else {
+            return Ok(false);
         };
-        if record.session_id != identity.session_id {
-            if record.retired_sessions.insert(identity.session_id.clone()) {
-                write(root, &record)?;
+        let _guard = self.serial.lock().map_err(|_| unavailable())?;
+        let existing = read(root)?;
+        // With no saved review, the first completion establishes the tombstone.
+        // Only that session can still accept later revisions.
+        let mut cleared = existing.is_none();
+        let mut record = existing.unwrap_or_else(|| Record {
+            schema_version: SCHEMA_VERSION,
+            session_id: first.session_id.clone(),
+            revision: first.revision,
+            retired_sessions: HashSet::new(),
+            draft: None,
+        });
+        let retired_count = record.retired_sessions.len();
+        for identity in identities {
+            identity.validate()?;
+            if record.session_id != identity.session_id {
+                if !record.retired_sessions.contains(&identity.session_id) {
+                    record.retired_sessions.insert(identity.session_id.clone());
+                }
+            } else if record.revision < identity.revision
+                || (record.revision == identity.revision && record.draft.is_some())
+            {
+                record.revision = identity.revision;
+                record.draft = None;
+                cleared = true;
             }
-            return Ok(false);
         }
-        if record.revision > identity.revision {
-            return Ok(false);
+        if cleared || record.retired_sessions.len() != retired_count {
+            write(root, &record)?;
         }
-        if record.revision == identity.revision && record.draft.is_none() {
-            return Ok(false);
-        }
-        record.revision = identity.revision;
-        record.draft = None;
-        write(root, &record)?;
-        Ok(true)
+        Ok(cleared)
     }
 }
 
@@ -333,6 +355,13 @@ mod tests {
         }
     }
 
+    fn identity(session: &str, revision: u64) -> CompletionIdentity {
+        CompletionIdentity {
+            session_id: session.into(),
+            revision,
+        }
+    }
+
     #[test]
     fn restores_committed_review_and_ignores_stale_saves() {
         let root = tempfile::tempdir().unwrap();
@@ -505,6 +534,79 @@ mod tests {
     }
 
     #[test]
+    fn batch_completion_without_a_draft_keeps_the_first_session_and_its_highest_revision() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::default();
+        let queued = [
+            identity("first", 2),
+            identity("another", 1),
+            identity("first", 7),
+            identity("first", 3),
+            identity("last", 15),
+        ];
+        store.complete_exports(root.path(), &queued).unwrap();
+        let restarted = Store::default();
+        assert!(restarted.load(root.path()).unwrap().is_none());
+        assert!(!restarted.save(root.path(), draft("another", 99)).unwrap());
+        assert!(!restarted.save(root.path(), draft("last", 99)).unwrap());
+        assert!(!restarted.save(root.path(), draft("first", 7)).unwrap());
+        assert!(restarted.save(root.path(), draft("first", 8)).unwrap());
+    }
+
+    #[test]
+    fn repeated_batches_preserve_newer_edits_and_previously_retired_sessions() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::default();
+        store.save(root.path(), draft("retired", 1)).unwrap();
+        let current = draft("current", 4);
+        store.save(root.path(), current.clone()).unwrap();
+        let queued = [
+            identity("other", 1),
+            identity("current", 3),
+            identity("other", 1),
+        ];
+        store.complete_exports(root.path(), &queued).unwrap();
+        // Reserializing even an identical record would strip this newline.
+        let path = root.path().join(RECORD);
+        let mut before = fs::read(&path).unwrap();
+        before.push(b'\n');
+        fs::write(&path, &before).unwrap();
+        store.complete_exports(root.path(), &queued).unwrap();
+        assert_eq!(fs::read(path).unwrap(), before);
+        assert_eq!(
+            serde_json::to_value(store.load(root.path()).unwrap()).unwrap(),
+            serde_json::to_value(current).unwrap()
+        );
+        assert!(!store.save(root.path(), draft("retired", 99)).unwrap());
+        assert!(!store.save(root.path(), draft("other", 99)).unwrap());
+    }
+
+    #[test]
+    fn invalid_batch_and_damaged_storage_never_partially_retire_a_review() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::default();
+        let queued = [
+            identity("other", 1),
+            identity("current", 4),
+            identity("", 1),
+        ];
+        let path = root.path().join(RECORD);
+        assert!(store.complete_exports(root.path(), &queued[2..]).is_err());
+        assert!(store.complete_exports(root.path(), &queued).is_err());
+        assert!(!path.exists());
+
+        store.save(root.path(), draft("current", 4)).unwrap();
+        let before = fs::read(&path).unwrap();
+        assert!(store.complete_exports(root.path(), &queued).is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+
+        fs::write(&path, b"damaged").unwrap();
+        store.complete_exports(root.path(), []).unwrap();
+        assert!(store.complete_exports(root.path(), &queued[..2]).is_err());
+        assert_eq!(fs::read(path).unwrap(), b"damaged");
+    }
+
+    #[test]
     fn completion_and_queued_autosaves_are_serialized() {
         let root = tempfile::tempdir().unwrap();
         let store = Store::default();
@@ -517,18 +619,13 @@ mod tests {
             }
             scope.spawn(|| {
                 store
-                    .complete_export(
-                        root.path(),
-                        &CompletionIdentity {
-                            session_id: "first".into(),
-                            revision: 24,
-                        },
-                    )
+                    .complete_exports(root.path(), &[identity("other", 1), identity("first", 24)])
                     .unwrap()
             });
         });
         assert!(Store::default().load(root.path()).unwrap().is_none());
         assert!(!store.save(root.path(), draft("first", 24)).unwrap());
+        assert!(!store.save(root.path(), draft("other", 99)).unwrap());
     }
 
     #[test]

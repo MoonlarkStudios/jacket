@@ -22,15 +22,16 @@ pub struct RetainedJob {
 impl Desktop {
     /// A snapshot for display only. Recheck ownership and state on deletion.
     pub fn retained_jobs(&self) -> Result<Vec<RetainedJob>, String> {
-        let active = self
-            .download_claim()
-            .lock()
-            .map_err(|_| "Downloads is unavailable.")?
-            .clone();
+        // Snapshot claims and recipes together. Release the queue before
+        // traversing potentially large cache directories.
+        let (active, downloads) = {
+            let mut queue = self.download_queue()?;
+            (queue.active.clone(), queue.reload(&self.downloads_root())?)
+        };
         let mut jobs = Vec::new();
         let cache = self.download_cache_root();
         check_directory(&cache)?;
-        for item in self.downloads()? {
+        for item in downloads {
             let id = &item.recipe.job_id;
             if item.waiting() || active.as_ref() == Some(id) {
                 continue;
@@ -95,11 +96,8 @@ impl Desktop {
                 remove_dir(&dir).map_err(|e| e.to_string())
             }
             RetainedId::Leftover(id) => {
-                let active = self
-                    .download_claim()
-                    .lock()
-                    .map_err(|_| "Downloads is unavailable.")?;
-                if active.as_ref() == Some(id)
+                let queue = self.download_queue()?;
+                if queue.active.as_ref() == Some(id)
                     || !load(&self.download_path(id)?).is_some_and(|item| item.saved())
                 {
                     return Err("Check this download before removing temporary files.".into());

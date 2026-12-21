@@ -36,6 +36,8 @@ pub struct Recovery {
     dismissed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     checkpoint_key: Option<String>,
+    #[serde(skip)]
+    progress_write_failed: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -90,6 +92,7 @@ impl Recovery {
             updated_at: 0,
             dismissed: false,
             checkpoint_key: None,
+            progress_write_failed: false,
         }
     }
 
@@ -115,6 +118,29 @@ impl Recovery {
         self.schema_version = SCHEMA_VERSION;
         self.checkpoint_key = Some(key.to_owned());
         write_record(workdir, RECORD, temporary, self)
+    }
+
+    /// Keep live messages current and checkpoint changes to the prepared count.
+    /// The baseline already records the starting count. Packaging always gets
+    /// its own checkpoint before publication, even for an unchanged count.
+    pub fn record_progress(
+        &mut self,
+        progress: ProgressEvent,
+        workdir: &Path,
+    ) -> std::io::Result<()> {
+        let same_count =
+            self.progress.completed == progress.completed && self.progress.total == progress.total;
+        self.progress = progress;
+        if same_count
+            && matches!(self.progress.stage.as_str(), "downloading" | "preparing")
+            && self.checkpoint_key.is_some()
+            && !self.progress_write_failed
+        {
+            return Ok(());
+        }
+        let result = self.save_checkpoint(workdir);
+        self.progress_write_failed = result.is_err();
+        result
     }
 
     pub(crate) fn save_checkpoint(&mut self, workdir: &Path) -> std::io::Result<()> {
@@ -462,6 +488,77 @@ mod tests {
         dismiss(root.path(), "job-1").unwrap();
         assert!(latest(root.path()).is_none());
         assert!(root.path().join("job-1/recovery.json").is_file());
+    }
+
+    #[test]
+    fn live_progress_checkpoints_only_prepared_tracks_and_packaging() {
+        for initial in ["queued", "starting"] {
+            let root = tempfile::tempdir().unwrap();
+            let directory = root.path().join("export");
+            let mut record = fixture("export");
+            record.plan.tracks.push(record.plan.tracks[0].clone());
+            record.progress.total = 2;
+            record.progress.stage = initial.into();
+            record.save(&directory).unwrap();
+            let baseline = fs::read(directory.join(RECORD)).unwrap();
+
+            let mut saved = record.progress.clone();
+            for (stage, message, completed, checkpoint) in [
+                ("downloading", "Downloading first", 0, false),
+                ("downloading", "Retrying first", 0, false),
+                ("preparing", "Tagging first", 0, false),
+                ("preparing", "Prepared first", 1, true),
+                ("downloading", "Downloading second", 1, false),
+                ("preparing", "Tagging second", 1, false),
+                ("preparing", "Prepared second", 2, true),
+                ("packaging", "Building archive", 2, true),
+            ] {
+                let event = ProgressEvent {
+                    stage: stage.into(),
+                    message: message.into(),
+                    completed,
+                    total: 2,
+                };
+                record.record_progress(event, &directory).unwrap();
+                assert_eq!(record.progress.message, message);
+                if checkpoint {
+                    saved = record.progress.clone();
+                }
+                let restored = latest(root.path()).unwrap();
+                assert_eq!(restored.progress.stage, saved.stage);
+                assert_eq!(restored.progress.message, saved.message);
+                assert_eq!(restored.progress.completed, completed);
+            }
+            assert_eq!(fs::read(directory.join(RECORD)).unwrap(), baseline);
+        }
+    }
+
+    #[test]
+    fn a_failed_progress_write_is_retried_even_when_the_count_stays_the_same() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("retry");
+        let mut record = fixture("retry");
+        record.plan.tracks.push(record.plan.tracks[0].clone());
+        record.progress.total = 2;
+        record.save(&directory).unwrap();
+        let mut event = ProgressEvent {
+            stage: "preparing".into(),
+            message: "Prepared first".into(),
+            completed: 1,
+            total: 2,
+        };
+        fs::create_dir(directory.join(CHECKPOINT)).unwrap();
+        assert!(record.record_progress(event.clone(), &directory).is_err());
+        assert_eq!(record.progress.completed, 1);
+        assert_eq!(latest(root.path()).unwrap().progress.completed, 0);
+
+        fs::remove_dir(directory.join(CHECKPOINT)).unwrap();
+        event.stage = "downloading".into();
+        event.message = "Downloading second".into();
+        record.record_progress(event, &directory).unwrap();
+        let restored = latest(root.path()).unwrap();
+        assert_eq!(restored.progress.completed, 1);
+        assert_eq!(restored.progress.message, "Downloading second");
     }
 
     #[test]

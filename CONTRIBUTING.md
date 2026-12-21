@@ -42,6 +42,7 @@ the app; the ordinary tests run without a display or live source account.
 | `mise run check:workspace` | Compile-check all native targets. |
 | `mise run lint:ci` | Validate GitHub Actions workflows and their embedded shell scripts. |
 | `mise run test:media` | Offline exports with FFmpeg and an independent Mutagen reader. |
+| `mise run bench:engine` | Measure release-mode planning, preview, queue and cached export times offline. |
 | `mise run fmt` | Format native Rust code. |
 | `mise run snapshot` | Capture an isolated fictional review and quit; requires a display. |
 | `mise run qualify:ui` | Capture album, song, playlist and edge-case views across themes and sizes. |
@@ -52,6 +53,27 @@ the app; the ordinary tests run without a display or live source account.
 The first dependency fetch and runtime staging need network access. Native unit
 tests do not contact YouTube, access real browser databases or need an account.
 Media integration tests synthesize their own recordings.
+
+After `mise run fetch`, use `mise run bench:engine` to compare changes on the
+same machine. Keep FFmpeg and ffprobe versions and both filesystems consistent.
+Media and published folders use the system temporary directory. Desktop
+records and progress checkpoints use a temporary directory under the workspace's
+`target/` so their timings include synchronization on that filesystem.
+
+The benchmark reports median elapsed times after one warm-up per case.
+
+- Plan and preview playlists of 1,000 and 10,000 tracks with per-track artwork.
+- Queue one new song with 1,000 downloads already loaded and no active draft.
+  The timer includes the durable recipe write and excludes removal after each run.
+- Replay 1,000 already retired download identities against an unrelated
+  1,000-track draft. This isolates startup reconciliation after history loads.
+- Export 12 cached three-minute AAC tracks with a shared cover, first without
+  progress persistence and then with desktop progress checkpoints. Both cases
+  include tagging, hashing and folder publication. The initial recipe save and
+  terminal job cleanup are outside the timing.
+
+Fixture generation and network downloads are excluded. Lower times are better.
+These timings are for local comparisons and have no CI thresholds.
 
 Packaged Jacket builds use YouTube Music search. The catalog tools
 include the pinned Python libraries and use the bundled macOS interpreter or

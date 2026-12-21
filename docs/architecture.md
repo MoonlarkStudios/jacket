@@ -101,8 +101,12 @@ album preview. A per-item folder choice bypasses matching only for that item.
 
 A submission takes the ready occurrences in order and uses the current access
 settings. Both single and batch submissions take the same admission lock and
-reuse an existing recipe for the same session and revision. Only successfully
-saved jobs consume their drafts. Startup reconciles selections against saved
+reuse an existing recipe for the same session and revision. Loading Downloads
+builds an in-memory index from each review identity to its job ID. The index
+shares the admission lock and is rebuilt on demand after an admission error.
+Retries reload the matching recipe and receipt from disk to see the latest
+progress and verify the identity. Only successfully saved jobs consume their
+drafts. Startup reconciles selections against saved
 recipe identities, including legacy selection IDs, to cover interruption
 between job admission and saving the remaining items.
 
@@ -112,7 +116,9 @@ Review storage records unfinished work, not an export history. The versioned
 `review.json` contains the inspection, edited tags, selected occurrence indexes,
 export choices, session identity and revision. Atomic replacement and directory
 synchronization protect committed records. Tombstones and retired identities
-prevent old saves from reviving discarded or completed work.
+prevent old saves from reviving discarded or completed work. At startup and
+after batch admission, Jacket reconciles the durable jobs in order under the
+review lock and writes the record once if it changed.
 
 New reviews capture the default location and active library rule alongside the
 audio format. Older reviews can omit the destination. Jacket saves their current
@@ -127,6 +133,13 @@ Queue position counts attempts in the current run. Track progress counts prepare
 tracks and comes from engine events. Waiting jobs stay in submission order.
 The popover and page prioritize active and interrupted work over saved history.
 
+The worker forwards live progress to the UI and checkpoints changes to the
+completed track count, packaging and terminal states. A restart during a track
+can show the last completed count while its source remains available for retry.
+After publication the worker records completion and removes temporary files.
+Cleanup failures become warnings on the successful result. Legacy exports
+retire only the saved review revision they exported.
+
 Retry options live in the window until submission. The desktop service rechecks
 the job under the download lock and atomically replaces its recovery record
 with a fresh checkpoint key. The job ID, review identity, tracks, tags, artwork
@@ -140,6 +153,13 @@ known job directories by title, size and age. Deletion checks the active claim
 and waiting state again. Saved jobs with leftover temporary files keep their
 receipts during cache cleanup. Older jobs, including dismissed recoveries, use
 the legacy worker lease. Neither operation traverses an export destination.
+
+While preparing a track, the engine can fetch or probe the next source. Each
+export runs at most one downloader at a time. It skips this overlap when the
+next track is already in the library or uses the current track's cache entry.
+The export worker reports progress, retries and failures in playlist order.
+Cancelling the export stops both tasks. If preparation fails, the worker stops
+and joins the pending download before reporting the original error.
 
 Persistence retains the `com.moonlark.audio-dl` application namespace. Native
 review and recovery records reuse the versioned Rust formats from the legacy
