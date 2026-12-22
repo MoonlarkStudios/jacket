@@ -306,6 +306,37 @@ def first_download(evidence, log, environment):
         assert app.wait(timeout=15) == 0
 
 
+def check_window_size(evidence, log, environment):
+    """Check the mapped client on the 1366 × 768 installer desktop."""
+    data = Path.home() / 'window-profile'
+    write_json(data / 'downloader/preferences.json', {'mode': 'managed', 'autoUpdate': False})
+    environment = dict(environment, JACKET_DATA_DIR=str(data), WINIT_X11_SCALE_FACTOR='1')
+
+    def dimensions(jacket):
+        result = run('xdotool', 'getwindowgeometry', '--shell', jacket,
+                     capture_output=True, text=True)
+        values = dict(line.split('=', 1) for line in result.stdout.splitlines())
+        return int(values['WIDTH']), int(values['HEIGHT'])
+
+    def close(jacket, app):
+        run('wmctrl', '-ic', hex(int(jacket)))
+        assert app.wait(timeout=15) == 0
+
+    with process([JACKET], log, env=environment) as app:
+        jacket = window('Jacket', app)
+        wait_for('a fitted window', lambda: dimensions(jacket) == (1180, 728))
+        run('import', '-window', jacket, evidence / 'window-1366x768.png')
+        run('xdotool', 'windowsize', '--sync', jacket, '950', '650')
+        wait_for('user resize', lambda: dimensions(jacket) == (950, 650))
+        close(jacket, app)
+
+    for flags, expected in [(['--compact'], (600, 600)), ([], (950, 650))]:
+        with process([JACKET, *flags], log, env=environment) as app:
+            jacket = window('Jacket', app)
+            wait_for(f'window size {expected}', lambda: dimensions(jacket) == expected)
+            close(jacket, app)
+
+
 def smoke(evidence):
     recording, original, selected, config, review = prepare(Path.home())
     environment = dict(os.environ, ICED_BACKEND='tiny-skia', GDK_BACKEND='x11',
@@ -315,6 +346,7 @@ def smoke(evidence):
     with (evidence / 'desktop.log').open('w') as log, process(['openbox'], log):
         wait_for('the window manager', lambda: subprocess.run(
             ['wmctrl', '-m'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0)
+        check_window_size(evidence, log, environment)
         with process([JACKET, '--compact'], log, failure_image=evidence / 'failure.png', env=environment) as app:
             jacket = window('Jacket', app)
             time.sleep(1)

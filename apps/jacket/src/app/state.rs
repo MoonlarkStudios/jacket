@@ -91,8 +91,8 @@ pub struct Boot {
 #[derive(Clone)]
 pub enum Message {
     Tick,
-    NativeReady(f32),
-    WindowWidth(f32),
+    NativeReady,
+    Window(super::window_state::Event),
     DisplayScale(f32),
     OwnedCoverRaster(String, f32, Result<crate::artwork::Raster, String>),
     Quit,
@@ -235,6 +235,8 @@ pub struct TrackPositionEdit {
 }
 
 pub struct App {
+    pub(super) window: super::window_state::State,
+    pub(super) compact: bool,
     pub desktop: Option<Desktop>,
     pub review: Option<Review>,
     pub catalog: AlbumCatalog,
@@ -301,7 +303,7 @@ pub struct App {
     pub(super) close_window: Option<window::Id>,
     pub(super) close_after_job: bool,
     pub(super) screenshot: Option<PathBuf>,
-    pub(super) started: Instant,
+    pub(super) screenshot_started: Option<Instant>,
     pub(super) example_previous: Option<SuspendedReview>,
     pub(super) resumed_previous: Option<(SuspendedReview, Option<CompletionIdentity>)>,
     pub(super) crop_pointer: iced::Point,

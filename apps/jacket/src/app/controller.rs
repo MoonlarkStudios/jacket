@@ -97,12 +97,14 @@ impl App {
         Subscription::batch([
             iced::time::every(Duration::from_millis(100)).map(|_| Message::Tick),
             window::close_requests().map(Message::CloseRequested),
-            iced::event::listen_with(|event, status, _window| {
-                if let iced::Event::Window(window::Event::Opened { size, .. }) = event {
-                    return Some(Message::NativeReady(size.width));
+            iced::event::listen_with(|event, status, id| {
+                if let iced::Event::Window(window::Event::Opened { .. }) = event {
+                    return Some(Message::NativeReady);
                 }
                 if let iced::Event::Window(window::Event::Resized(size)) = event {
-                    return Some(Message::WindowWidth(size.width));
+                    return Some(Message::Window(super::window_state::Event::Resized(
+                        id, size,
+                    )));
                 }
                 if let iced::Event::Window(window::Event::Rescaled(scale)) = &event {
                     return Some(Message::DisplayScale(*scale));
@@ -262,14 +264,8 @@ impl App {
                     _ => Task::none(),
                 }
             }
-            Message::WindowWidth(width) => {
-                self.selection.wide = width >= 1000.0;
-                if !self.selection.wide && self.selection.sidebar {
-                    self.selection.leave();
-                }
-            }
-            Message::NativeReady(width) => {
-                self.selection.wide = width >= 1000.0;
+            Message::Window(event) => return self.window_event(event),
+            Message::NativeReady => {
                 crate::platform::window_ready();
                 return Task::batch([
                     self.load_owned_artwork(),
@@ -875,7 +871,7 @@ impl App {
             Message::CloseReady(result) => match result {
                 Ok(()) => {
                     if let Some(id) = self.close_window {
-                        return window::close(id);
+                        return self.close_native_window(id);
                     }
                 }
                 Err(error) => {

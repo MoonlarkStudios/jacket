@@ -124,7 +124,11 @@ impl App {
         }
         tasks.push(self.tick_catalog_media());
         tasks.push(self.sync_album_scan());
-        if self.screenshot.is_some() && self.started.elapsed() > Duration::from_secs(2) {
+        if self.screenshot.is_some()
+            && self
+                .screenshot_started
+                .is_some_and(|start| start.elapsed() > Duration::from_secs(2))
+        {
             tasks.push(
                 window::oldest()
                     .and_then(window::screenshot)

@@ -19,6 +19,7 @@ mod startup;
 mod state;
 #[cfg(test)]
 mod tests;
+pub(crate) mod window_state;
 
 pub use catalog::{
     artist_credit_id, edition_id, result_id, song_album_id, CatalogAction, CatalogPending,
