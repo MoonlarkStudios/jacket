@@ -193,9 +193,16 @@ pub(super) fn read_preferences<T: serde::de::DeserializeOwned>(
     max_bytes: u64,
     label: &str,
 ) -> Result<Option<T>, String> {
+    read_file(&desktop.data_root().join(name), max_bytes, label)
+}
+
+pub(super) fn read_file<T: serde::de::DeserializeOwned>(
+    path: &std::path::Path,
+    max_bytes: u64,
+    label: &str,
+) -> Result<Option<T>, String> {
     use std::io::Read;
-    let path = desktop.data_root().join(name);
-    let file = match std::fs::File::open(&path) {
+    let file = match std::fs::File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.to_string()),

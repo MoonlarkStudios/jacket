@@ -181,10 +181,16 @@ fn acquire_instance(root: &Path) -> Result<InstanceLease, String> {
 }
 
 impl Desktop {
+    /// Resolve the preference location before acquiring the instance lease.
+    pub fn default_data_directory() -> Result<PathBuf, String> {
+        let base = BaseDirs::new().ok_or("Your application data directory is unavailable.")?;
+        overridden_directory("JACKET_DATA_DIR", base.data_dir().join(IDENTIFIER))
+    }
+
     pub fn new() -> Result<Self, String> {
         let base = BaseDirs::new().ok_or("Your application data directory is unavailable.")?;
         Self::with_directories(
-            overridden_directory("JACKET_DATA_DIR", base.data_dir().join(IDENTIFIER))?,
+            Self::default_data_directory()?,
             overridden_directory("JACKET_CACHE_DIR", base.cache_dir().join(IDENTIFIER))?,
             resource_directory()?,
             base.home_dir().to_owned(),

@@ -10,6 +10,7 @@ fictional music and queue entries. Example mode disables downloads.
 | [Collect songs across searches](native-picks-dark.png) | Jacket Dark | 600 × 600 |
 | [Choose tracks beside the selection](native-queue-dark.png) | Jacket Dark | 1180 × 800 |
 | [Edit a compact selection](native-selection-light.png) | Jacket Light | 600 × 600 |
+| [Keep the selection beside search](native-selection-wide-light.png) | Jacket Light | 1180 × 800 |
 | [Song details and cover controls](native-song-dark.png) | Jacket Dark | 1180 × 800 |
 | [Album review and track selection](native-album-compact-light.png) | Jacket Light | 600 × 600 |
 | [Download defaults](native-settings-dark.png) | Jacket Dark | 600 × 600 |

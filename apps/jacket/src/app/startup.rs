@@ -9,7 +9,6 @@ use iced::Task;
 use jacket_core::{Review, SourceIntent};
 use jacket_desktop::downloader_updates;
 use std::path::PathBuf;
-use std::time::Instant;
 
 impl App {
     /// Keep the isolated sample's selected cover and file preview consistent.
@@ -81,6 +80,8 @@ impl App {
         }
         let catalog = super::catalog::Catalog::new(!isolated);
         let mut app = Self {
+            window: Default::default(),
+            compact: args.iter().any(|arg| arg == "--compact"),
             desktop: None,
             review: None,
             catalog,
@@ -150,7 +151,7 @@ impl App {
             close_window: None,
             close_after_job: false,
             screenshot,
-            started: Instant::now(),
+            screenshot_started: None,
             example_previous: None,
             resumed_previous: None,
             crop_pointer: iced::Point::new(180.0, 130.0),
@@ -161,7 +162,7 @@ impl App {
             _example_cover_file: None,
         };
         if isolated {
-            app.selection.wide = !args.iter().any(|arg| arg == "--compact");
+            app.selection.wide = !app.compact;
             app.folders.downloads = Some("/Downloads".into());
             app.folders.music = Some("/Music".into());
             if args.iter().any(|arg| arg == "--organized") {

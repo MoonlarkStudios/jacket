@@ -64,7 +64,19 @@ They should point to separate disposable directories for qualification.
 
 ## Native interface qualification
 
-The default native workspace is 1180 × 800, with a 600 × 600 minimum. Review,
+Jacket requests 1180 × 800 logical pixels on first launch. On a normal close it
+saves the last windowed dimensions and maximized state in `window.json` in the
+data directory. Each launch fits the window to the available desktop, relaxing
+the usual 600 × 600 minimum when necessary. On Wayland the compositor chooses the
+output, so the initial size must fit every reported display. `--compact` requests
+600 × 600 for this launch. Compact, example and screenshot runs leave the normal
+window preference untouched.
+
+The Linux installer smoke test checks a 1366 × 768 desktop, a manual resize,
+a compact launch and restoration. Also check maximizing, quitting and restoring
+after disconnecting an external display.
+
+Review,
 Export options and the artwork-rich file preview share one semantic design
 system with Resonant v2. The Appearance tab previews eight built-in presets
 and imports custom TOML themes into application settings.

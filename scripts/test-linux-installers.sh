@@ -93,7 +93,7 @@ catalog_version=$(python3 -c 'import json; print(json.load(open("scripts/youtube
 test "$(runuser -u jacket-test -- env -i HOME="$home" PATH=/usr/bin:/bin \
   /usr/libexec/jacket/resources/catalog-tools/bin/youtube-music --version)" = "$catalog_version"
 
-runuser -u jacket-test -- env HOME="$home" xvfb-run -a -s '-screen 0 1280x900x24' dbus-run-session -- \
+runuser -u jacket-test -- env HOME="$home" xvfb-run -a -s '-screen 0 1366x768x24' dbus-run-session -- \
   python3 -B scripts/smoke_linux_install.py "$evidence"
 uninstall
 test ! -e /usr/bin/jacket

@@ -35,7 +35,8 @@ fn main() -> iced::Result {
         let image = image.into_rgba8();
         window::icon::from_rgba(image.to_vec(), image.width(), image.height()).ok()
     });
-    iced::application(App::new, App::update, App::view)
+    let saved = app::window_state::restore(&std::env::args().collect::<Vec<_>>());
+    iced::application(move || App::launch(saved), App::update, App::view)
         .settings(iced::Settings {
             id: Some("com.moonlark.audio-dl".into()),
             default_text_size: iced::Pixels(13.0),
@@ -47,14 +48,7 @@ fn main() -> iced::Result {
         .default_font(iced::Font::with_name("Geist"))
         .window(window::Settings {
             icon,
-            size: if std::env::args().any(|arg| arg == "--compact") {
-                iced::Size::new(600.0, 600.0)
-            } else {
-                iced::Size::new(1180.0, 800.0)
-            },
-            min_size: Some(iced::Size::new(600.0, 600.0)),
-            position: window::Position::Centered,
-            ..window::Settings::default()
+            ..app::window_state::settings(saved)
         })
         .exit_on_close_request(false)
         .subscription(App::subscription)
