@@ -110,7 +110,7 @@ def prepare(home, *, legacy=True):
     (artwork / f'{cover_id}.jpg').write_bytes(cover.read_bytes())
     downloader = fixture / 'fixture-downloader'
     downloader.write_text('''#!/bin/sh
-if [ "$1" = "--version" ]; then printf '2026.11.21\\n'; exit 0; fi
+if [ "$1" = "--version" ] || [ "$2" = "--version" ]; then printf '2026.11.21\\n'; exit 0; fi
 for source_url do :; done
 case "$source_url" in
     *v=fixture0002)
@@ -306,10 +306,13 @@ def first_download(evidence, log, environment):
         assert app.wait(timeout=15) == 0
 
 
-def check_window_size(evidence, log, environment):
+def check_window_size(evidence, log, environment, profile):
     """Check the mapped client on the 1366 × 768 installer desktop."""
     data = Path.home() / 'window-profile'
-    write_json(data / 'downloader/preferences.json', {'mode': 'managed', 'autoUpdate': False})
+    # Use the offline fixture. A managed downloader checks for releases even
+    # when automatic installation is disabled.
+    preferences = 'downloader/preferences.json'
+    write_json(data / preferences, json.loads((profile / preferences).read_text()))
     environment = dict(environment, JACKET_DATA_DIR=str(data), WINIT_X11_SCALE_FACTOR='1')
 
     def dimensions(jacket):
@@ -319,10 +322,22 @@ def check_window_size(evidence, log, environment):
         return int(values['WIDTH']), int(values['HEIGHT'])
 
     def close(jacket, app):
-        run('wmctrl', '-ic', hex(int(jacket)))
-        assert app.wait(timeout=15) == 0
+        # The window can map before Jacket polls the local version check.
+        # While that job is active, a close request opens a confirmation.
+        def request_close():
+            if app.poll() is None:
+                subprocess.run(['wmctrl', '-ic', hex(int(jacket))], timeout=5)
+            try:
+                app.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                return False
+            return True
 
-    with process([JACKET], log, env=environment) as app:
+        wait_for('Jacket to close normally', request_close, timeout=15)
+        assert app.returncode == 0
+
+    failure = evidence / 'window-failure.png'
+    with process([JACKET], log, failure_image=failure, env=environment) as app:
         jacket = window('Jacket', app)
         wait_for('a fitted window', lambda: dimensions(jacket) == (1180, 728))
         run('import', '-window', jacket, evidence / 'window-1366x768.png')
@@ -331,7 +346,7 @@ def check_window_size(evidence, log, environment):
         close(jacket, app)
 
     for flags, expected in [(['--compact'], (600, 600)), ([], (950, 650))]:
-        with process([JACKET, *flags], log, env=environment) as app:
+        with process([JACKET, *flags], log, failure_image=failure, env=environment) as app:
             jacket = window('Jacket', app)
             wait_for(f'window size {expected}', lambda: dimensions(jacket) == expected)
             close(jacket, app)
@@ -346,7 +361,7 @@ def smoke(evidence):
     with (evidence / 'desktop.log').open('w') as log, process(['openbox'], log):
         wait_for('the window manager', lambda: subprocess.run(
             ['wmctrl', '-m'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0)
-        check_window_size(evidence, log, environment)
+        check_window_size(evidence, log, environment, config.parent)
         with process([JACKET, '--compact'], log, failure_image=evidence / 'failure.png', env=environment) as app:
             jacket = window('Jacket', app)
             time.sleep(1)
