@@ -1,5 +1,8 @@
 use crate::{
-    album_output::{open_existing_track, preview_album_output, AlbumPreview, AlbumTrackState},
+    album_output::{
+        changed_album_track, open_existing_track, open_matched_track, preview_album_output,
+        AlbumPreview, AlbumTrackState,
+    },
     models::*,
     process::{run, Cancellation, Toolchain},
     source::{downloader, valid_artwork_url, validate_source_url},
@@ -1058,6 +1061,85 @@ pub fn resume_organized_album(
     save_organized_album(tools, plan, output, workdir, cancel, emit, true)
 }
 
+// Access is used to acquire audio. Changing it on retry does not change the
+// prepared recordings, their artwork, or the folder they belong to.
+fn album_identity(plan: &ExportPlan, output: &OrganizedOutput) -> Result<String> {
+    Ok(hash_bytes(&serde_json::to_vec(&(
+        "album-publication-v2",
+        &plan.title,
+        &plan.source_url,
+        plan.mode,
+        plan.format,
+        plan.output_kind,
+        plan.artwork_mode,
+        &plan.shared_artwork_url,
+        &plan.shared_artwork_asset,
+        &plan.tracks,
+        output.root().as_os_str().as_encoded_bytes(),
+        output.path().as_os_str().as_encoded_bytes(),
+        output.album_stems(),
+    ))?))
+}
+
+enum AlbumMarker {
+    Missing,
+    Current,
+    Legacy,
+    Mismatch,
+}
+
+fn album_marker(
+    path: &Path,
+    identity: &str,
+    plan: &ExportPlan,
+    output: &OrganizedOutput,
+) -> Result<AlbumMarker> {
+    let saved = match fs::read_to_string(path) {
+        Ok(saved) => saved,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(AlbumMarker::Missing);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if saved == identity {
+        return Ok(AlbumMarker::Current);
+    }
+    let previous = hash_bytes(&serde_json::to_vec(&(
+        "album-publication-v1",
+        plan,
+        output.root().as_os_str().as_encoded_bytes(),
+        output.path().as_os_str().as_encoded_bytes(),
+        output.album_stems(),
+    ))?);
+    Ok(if saved == previous {
+        AlbumMarker::Legacy
+    } else {
+        AlbumMarker::Mismatch
+    })
+}
+
+fn mismatched_publication() -> EngineError {
+    EngineError::Invalid(
+        "Jacket couldn’t verify this unfinished album save. Choose another folder for a complete copy.".into(),
+    )
+}
+
+/// Upgrade a pending v1 publication before replacing the saved access profile.
+/// Both the old and new recipes can resume the upgraded marker if interrupted.
+pub fn upgrade_album_publication(
+    plan: &ExportPlan,
+    output: &OrganizedOutput,
+    workdir: &Path,
+) -> Result<()> {
+    let publication = workdir.join("album-publication");
+    let identity = album_identity(plan, output)?;
+    match album_marker(&publication, &identity, plan, output)? {
+        AlbumMarker::Missing | AlbumMarker::Current => Ok(()),
+        AlbumMarker::Legacy => write_album_marker(workdir, &publication, &identity),
+        AlbumMarker::Mismatch => Err(mismatched_publication()),
+    }
+}
+
 fn save_organized_album(
     tools: &Toolchain,
     plan: &ExportPlan,
@@ -1081,28 +1163,25 @@ fn save_organized_album(
         warnings: Vec::new(),
     };
     let publication = workdir.join("album-publication");
-    let identity = hash_bytes(&serde_json::to_vec(&(
-        "album-publication-v1",
-        plan,
-        output.root().as_os_str().as_encoded_bytes(),
-        output.path().as_os_str().as_encoded_bytes(),
-        output.album_stems(),
-    ))?);
-    let (recorded, legacy) = match fs::read_to_string(&publication) {
-        Ok(saved) => (saved == identity, false),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (
-            false,
+    let identity = album_identity(plan, output)?;
+    let marker = album_marker(&publication, &identity, plan, output)?;
+    let replay = match marker {
+        AlbumMarker::Current | AlbumMarker::Legacy => true,
+        AlbumMarker::Missing => {
             resume
-                && workdir.join("bundle/manifest.json").try_exists()?
-                && workdir.join("bundle/playlist.m3u").try_exists()?,
-        ),
-        Err(error) => return Err(error.into()),
+                && (workdir.join("bundle/manifest.json").try_exists()?
+                    || workdir.join("bundle/playlist.m3u").try_exists()?)
+        }
+        // A fresh, fully matched album needs no publication. A retry must
+        // never report success or discard staging for an unrelated marker.
+        AlbumMarker::Mismatch if !resume && added == 0 => return Ok(result),
+        AlbumMarker::Mismatch => return Err(mismatched_publication()),
     };
-    if recorded || legacy {
+    if replay {
         if let Some((prepared, pending)) =
             resume_album_publication(plan, output, workdir, &preview, cancel)?
         {
-            if legacy {
+            if !matches!(marker, AlbumMarker::Current) {
                 mark_album_publication(workdir, &publication, &identity)?;
             }
             result.album_save = Some(AlbumSaveSummary {
@@ -1115,8 +1194,7 @@ fn save_organized_album(
                 completed: plan.tracks.len() - pending,
                 total: plan.tracks.len(),
             });
-            result.warnings = prepared.warnings;
-            publish_album_files(output, prepared.files, cancel, &mut result)?;
+            publish_album_files(output, prepared, cancel, &mut result)?;
             clear_album_publication(&publication, &mut result);
             return Ok(result);
         }
@@ -1136,7 +1214,7 @@ fn save_organized_album(
         Err(error) => return Err(error.into()),
     }
     require_resolved_cover(plan)?;
-    let mut prepared = thread::scope(|scope| {
+    let prepared = thread::scope(|scope| {
         prepare_bundle(
             scope,
             tools,
@@ -1149,11 +1227,7 @@ fn save_organized_album(
     })?;
     cancel.check()?;
     mark_album_publication(workdir, &publication, &identity)?;
-    result.warnings = prepared.warnings;
-    // Publish all audio before sidecars so a failed save never publishes a
-    // playlist that points at tracks still waiting to be added.
-    prepared.files.sort_by_key(|(name, _)| album_sidecar(name));
-    publish_album_files(output, prepared.files, cancel, &mut result)?;
+    publish_album_files(output, prepared, cancel, &mut result)?;
     clear_album_publication(&publication, &mut result);
     Ok(result)
 }
@@ -1196,6 +1270,7 @@ fn resume_album_publication(
         return Ok(None);
     }
     let mut files = Vec::new();
+    let mut kept = Vec::new();
     let mut artwork = Vec::new();
     let mut names = std::collections::HashSet::new();
     let mut expected_playlist = String::from("#EXTM3U\n");
@@ -1216,7 +1291,13 @@ fn resume_album_publication(
         add_to_playlist(&mut expected_playlist, planned, &track.relative_path);
         let current = output.path().join(&track.relative_path);
         let source = match open_existing_track(&current) {
-            Ok(file) => file,
+            Ok(file) => {
+                kept.push(KeptTrack {
+                    filename: track.relative_path.clone(),
+                    sha256: track.sha256.clone(),
+                });
+                file
+            }
             Err(error)
                 if error.kind() == std::io::ErrorKind::NotFound
                     && track.embedded_metadata.is_some() =>
@@ -1285,6 +1366,7 @@ fn resume_album_publication(
     Ok(Some((
         PreparedBundle {
             files,
+            kept,
             warnings: manifest.warnings,
         },
         pending,
@@ -1301,6 +1383,10 @@ fn mark_album_publication(workdir: &Path, publication: &Path, identity: &str) ->
     }
     #[cfg(unix)]
     fs::File::open(&bundle)?.sync_all()?;
+    write_album_marker(workdir, publication, identity)
+}
+
+fn write_album_marker(workdir: &Path, publication: &Path, identity: &str) -> Result<()> {
     let mut marker = tempfile::NamedTempFile::new_in(workdir)?;
     marker.write_all(identity.as_bytes())?;
     marker.as_file().sync_all()?;
@@ -1319,15 +1405,41 @@ fn clear_album_publication(publication: &Path, result: &mut ExportResult) {
     }
 }
 
+struct KeptTrack {
+    filename: String,
+    sha256: String,
+}
+
+fn verify_kept_tracks(
+    output: &OrganizedOutput,
+    kept: &[KeptTrack],
+    cancel: &Cancellation,
+) -> Result<()> {
+    output.check()?;
+    for track in kept {
+        cancel.check()?;
+        let file = open_existing_track(&output.path().join(&track.filename))
+            .map_err(|_| changed_album_track())?;
+        if hash_reader(file, Some(cancel))? != track.sha256 {
+            return Err(changed_album_track());
+        }
+    }
+    Ok(())
+}
+
 fn publish_album_files(
     output: &OrganizedOutput,
-    files: Vec<(String, PathBuf)>,
+    mut prepared: PreparedBundle,
     cancel: &Cancellation,
     result: &mut ExportResult,
 ) -> Result<()> {
+    result.warnings = prepared.warnings;
+    // Publish new audio first, then check that previously matched recordings
+    // still have the exact bytes the manifest and playlist refer to.
+    prepared.files.sort_by_key(|(name, _)| album_sidecar(name));
     #[cfg(unix)]
     let mut directories = std::collections::BTreeSet::new();
-    for (relative, source) in files {
+    for (relative, source) in prepared.files {
         cancel.check()?;
         validate_bundle_entry(&relative)?;
         let destination = output.path().join(&relative);
@@ -1336,6 +1448,10 @@ fn publish_album_files(
             .expect("organized album entry has a parent");
         let entry = OrganizedOutput::new(output.root().to_owned(), destination.clone())?;
         let sidecar = album_sidecar(&relative);
+        if sidecar && !prepared.kept.is_empty() {
+            verify_kept_tracks(output, &prepared.kept, cancel)?;
+            prepared.kept.clear();
+        }
         if sidecar && destination.symlink_metadata().is_ok() {
             if relative == "playlist.m3u" {
                 result
@@ -1445,6 +1561,7 @@ fn export(
 
 struct PreparedBundle {
     files: Vec<(String, PathBuf)>,
+    kept: Vec<KeptTrack>,
     warnings: Vec<String>,
 }
 
@@ -1463,6 +1580,7 @@ fn prepare_bundle<'scope>(
     let images = workdir.join("images");
     let mut client = None;
     let mut files = Vec::new();
+    let mut kept = Vec::new();
     let mut namer = TrackNamer::default();
     let mut tracks = Vec::new();
     let mut warnings = Vec::new();
@@ -1478,9 +1596,12 @@ fn prepare_bundle<'scope>(
                 add_to_playlist(&mut playlist, track, filename);
                 let current = output.path().join(filename);
                 output.check()?;
-                let saved = open_existing_track(&current).map_err(|_| EngineError::Invalid(
-                    "An existing track changed during export. Save again to check which tracks are missing.".into(),
-                ))?;
+                let saved = open_matched_track(&current, &track.source_url)?;
+                let sha256 = hash_reader(saved, Some(cancel))?;
+                kept.push(KeptTrack {
+                    filename: filename.clone(),
+                    sha256: sha256.clone(),
+                });
                 tracks.push(ManifestTrack {
                     source_id: track.id.clone(),
                     source_url: track.source_url.clone(),
@@ -1492,7 +1613,7 @@ fn prepare_bundle<'scope>(
                     artwork_path: None,
                     source_codec: String::new(),
                     output_codec: String::new(),
-                    sha256: hash_reader(saved, Some(cancel))?,
+                    sha256,
                 });
                 continue;
             }
@@ -1663,7 +1784,11 @@ fn prepare_bundle<'scope>(
         completed: total,
         total,
     });
-    Ok(PreparedBundle { files, warnings })
+    Ok(PreparedBundle {
+        files,
+        kept,
+        warnings,
+    })
 }
 
 fn add_to_playlist(playlist: &mut String, track: &Track, filename: &str) {
@@ -1710,6 +1835,33 @@ mod tests {
             auth: AuthOptions::default(),
             tracks: vec![track.clone(), track],
         }
+    }
+
+    #[test]
+    fn publication_binds_output_choices_and_track_order_independently_of_access() {
+        let root = tempfile::tempdir().unwrap();
+        let output = OrganizedOutput::album(
+            root.path().to_owned(),
+            root.path().join("Album"),
+            vec!["A".into(), "B".into()],
+        )
+        .unwrap();
+        let mut plan = fixture_plan();
+        plan.tracks[1].metadata.title = "Second".into();
+        let identity = album_identity(&plan, &output).unwrap();
+        plan.auth.browser = Some(Browser::Firefox);
+        plan.auth.browser_profile = Some("fictional".into());
+        assert_eq!(album_identity(&plan, &output).unwrap(), identity);
+
+        let changed = |edit: fn(&mut ExportPlan)| {
+            let mut other = plan.clone();
+            edit(&mut other);
+            assert_ne!(album_identity(&other, &output).unwrap(), identity);
+        };
+        changed(|plan| plan.tracks.swap(0, 1));
+        changed(|plan| plan.format = AudioFormat::Compatible);
+        changed(|plan| plan.artwork_mode = ArtworkMode::None);
+        changed(|plan| plan.shared_artwork_asset = Some("new-cover".into()));
     }
 
     #[test]

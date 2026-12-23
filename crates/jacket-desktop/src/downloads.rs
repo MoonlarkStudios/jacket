@@ -352,6 +352,21 @@ impl Desktop {
             if access.managed_session.is_some() {
                 return Err("Choose public access or an active browser profile.".into());
             }
+            // A v1 album marker can only be verified with the original profile.
+            // A different folder always starts an independent copy.
+            if changes.destination.is_none() && item.recipe.music_album_stems.is_some() {
+                let (_, output) = Self::export_paths(&item.recipe)?;
+                let output = output.ok_or("The saved album folder is unavailable.")?;
+                let root = self.download_cache_root();
+                check_directory(&root)?;
+                let workdir = recovery::job_directory(&root, id).map_err(|e| e.to_string())?;
+                audio_engine::export::upgrade_album_publication(
+                    &item.recipe.plan,
+                    &output,
+                    &workdir,
+                )
+                .map_err(|e| e.to_string())?;
+            }
             item.recipe.plan.auth = access;
         }
         if !item.retryable() {
@@ -957,6 +972,81 @@ mod tests {
         );
         assert!(restored.recipe.plan.auth.managed_session.is_none());
         assert!(service.retry_download(id).is_err());
+    }
+
+    #[test]
+    fn changing_access_upgrades_only_the_original_album_publication() {
+        use sha2::{Digest, Sha256};
+
+        let root = tempfile::tempdir().unwrap();
+        let service = desktop(root.path());
+        let library = root.path().canonicalize().unwrap();
+        let output =
+            OrganizedOutput::album(library.clone(), library.join("Album"), vec!["Song".into()])
+                .unwrap();
+        let review = song("Song");
+        let mut plan = review
+            .plan(AuthOptions {
+                browser: Some(audio_engine::Browser::Firefox),
+                browser_profile: Some("previous".into()),
+                ..AuthOptions::default()
+            })
+            .unwrap();
+        plan.mode = CollectionMode::Album;
+        plan.output_kind = OutputKind::Folder;
+        let id = service
+            .queue_download(
+                plan.clone(),
+                DownloadDestination::Organized(output.clone()),
+                review.identity(),
+            )
+            .unwrap()
+            .recipe
+            .job_id;
+        service.cancel_waiting_download(&id).unwrap();
+        let workdir = service.download_cache_root().join(&id);
+        fs::create_dir_all(&workdir).unwrap();
+        let marker = workdir.join("album-publication");
+        let retry = || {
+            service.retry_with_changes(
+                &id,
+                RetryChanges {
+                    access: Some(AuthOptions::default()),
+                    destination: None,
+                },
+            )
+        };
+        fs::write(&marker, "different album").unwrap();
+        assert!(retry().is_err());
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "different album");
+        let original = service.downloads().unwrap().pop().unwrap();
+        assert!(original.retryable());
+        assert_eq!(
+            original.recipe.plan.auth.browser_profile.as_deref(),
+            Some("previous")
+        );
+
+        let legacy = hex::encode(Sha256::digest(
+            serde_json::to_vec(&(
+                "album-publication-v1",
+                &plan,
+                output.root().as_os_str().as_encoded_bytes(),
+                output.path().as_os_str().as_encoded_bytes(),
+                output.album_stems(),
+            ))
+            .unwrap(),
+        ));
+        fs::write(&marker, &legacy).unwrap();
+        let item = retry().unwrap();
+        assert!(item.waiting());
+        assert!(item.recipe.plan.auth.browser.is_none());
+        let upgraded = fs::read_to_string(&marker).unwrap();
+        assert_ne!(upgraded, legacy);
+        // The upgrade is idempotent on either side of a recipe replacement.
+        for recipe in [&plan, &item.recipe.plan] {
+            audio_engine::export::upgrade_album_publication(recipe, &output, &workdir).unwrap();
+            assert_eq!(fs::read_to_string(&marker).unwrap(), upgraded);
+        }
     }
 
     #[test]

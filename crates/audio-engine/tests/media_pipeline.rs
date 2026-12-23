@@ -949,22 +949,16 @@ fn organized_audio_creates_directories_at_publication_and_keeps_existing_files()
     assert_eq!(fs::read_dir(&album).unwrap().count(), 2);
 }
 
-#[test]
-#[ignore = "Requires locally installed FFmpeg"]
-fn organized_album_fills_the_songs_folder_and_can_be_saved_again_without_downloads() {
-    let tools = tools();
-    let fixture = tempfile::tempdir().unwrap();
-    let root = fixture.path().canonicalize().unwrap();
+fn partial_album(tools: &Toolchain, root: &Path) -> (ExportPlan, OrganizedOutput) {
     let album = root.join("Album Artist/Compilation");
     let song_work = root.join("song-work");
-    let (mut plan, source, _) = audio_file_fixture(&tools, &song_work, "m4a", "aac");
+    let (mut plan, source, _) = audio_file_fixture(tools, &song_work, "m4a", "aac");
     plan.format = AudioFormat::Compatible;
-    let song = OrganizedOutput::new(root.clone(), album.join("Dr. Song")).unwrap();
+    let song = OrganizedOutput::new(root.to_owned(), album.join("Dr. Song")).unwrap();
     let cancel = Cancellation::default();
-    let result = export_organized_file(&tools, &plan, &song, &song_work, &cancel, |_| {}).unwrap();
+    let result = export_organized_file(tools, &plan, &song, &song_work, &cancel, |_| {}).unwrap();
     let saved = album.join("01 - Dr. Song.m4a");
     fs::rename(result.output_path, &saved).unwrap();
-    let original = fs::read(&saved).unwrap();
     let cover = album.join("cover.jpg");
     fs::write(&cover, b"keep this cover").unwrap();
     let collision = album.join("Second song.mp3");
@@ -991,7 +985,7 @@ fn organized_album_fills_the_songs_folder_and_can_be_saved_again_without_downloa
     plan.output_kind = OutputKind::Folder;
     plan.format = AudioFormat::Mp3;
     let output = OrganizedOutput::album(
-        root.clone(),
+        root.to_owned(),
         album.clone(),
         vec!["Dr. Song".into(), "Second song".into()],
     )
@@ -1002,6 +996,96 @@ fn organized_album_fills_the_songs_folder_and_can_be_saved_again_without_downloa
     assert_eq!(preview.tracks[1].state, AlbumTrackState::AddCopy);
     assert_eq!(preview.tracks[1].name, "Second song (2).mp3");
     assert_eq!(fs::read_dir(&album).unwrap().count(), 3);
+    (plan, output)
+}
+
+#[test]
+#[ignore = "Requires locally installed FFmpeg"]
+fn replacement_during_an_earlier_download_cannot_become_the_kept_recording() {
+    let tools = tools();
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().canonicalize().unwrap();
+    let (mut plan, output) = partial_album(&tools, &root);
+    let album = output.path();
+    let workdir = root.join("album-work");
+    let saved = album.join("01 - Dr. Song.m4a");
+    let cancel = Cancellation::default();
+    plan.tracks.swap(0, 1);
+    let reversed = OrganizedOutput::album(
+        root.clone(),
+        album.to_owned(),
+        vec!["Second song".into(), "Dr. Song".into()],
+    )
+    .unwrap();
+    let raced = export_organized_album(&tools, &plan, &reversed, &workdir, &cancel, |event| {
+        if event.stage == "downloading" {
+            fs::write(&saved, b"unrelated recording").unwrap();
+        }
+    });
+    assert!(matches!(raced, Err(EngineError::Invalid(_))));
+    assert_eq!(fs::read(&saved).unwrap(), b"unrelated recording");
+    assert!(!album.join("playlist.m3u").exists());
+    assert!(!album.join("manifest.json").exists());
+}
+
+#[test]
+#[ignore = "Requires locally installed FFmpeg"]
+fn moved_or_replaced_recordings_stop_publication_until_restored() {
+    for replace in [false, true] {
+        let tools = tools();
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let (plan, output) = partial_album(&tools, &root);
+        let album = output.path();
+        let workdir = root.join("album-work");
+        let saved = album.join("01 - Dr. Song.m4a");
+        let original = fs::read(&saved).unwrap();
+        let cancel = Cancellation::default();
+        let moved = root.join("moved.m4a");
+        let replacement = vec![0; original.len()];
+        let raced = export_organized_album(&tools, &plan, &output, &workdir, &cancel, |event| {
+            if event.stage == "packaging" {
+                fs::rename(&saved, &moved).unwrap();
+                if replace {
+                    fs::write(&saved, &replacement).unwrap();
+                }
+            }
+        });
+        assert!(matches!(raced, Err(EngineError::Invalid(_))));
+        assert!(!album.join("playlist.m3u").exists());
+        assert!(!album.join("manifest.json").exists());
+        assert!(workdir.join("album-publication").is_file());
+        assert_eq!(fs::read(&moved).unwrap(), original);
+        if replace {
+            assert_eq!(fs::read(&saved).unwrap(), replacement);
+            fs::remove_file(&saved).unwrap();
+        }
+        fs::rename(moved, &saved).unwrap();
+        resume_organized_album(&tools, &plan, &output, &workdir, &cancel, |event| {
+            assert_eq!(event.stage, "packaging");
+        })
+        .unwrap();
+        assert_eq!(fs::read(&saved).unwrap(), original);
+        assert!(album.join("Second song (2).mp3").is_file());
+        assert!(album.join("playlist.m3u").is_file());
+        assert!(album.join("manifest.json").is_file());
+    }
+}
+
+#[test]
+#[ignore = "Requires locally installed FFmpeg"]
+fn organized_album_fills_the_songs_folder_and_can_be_saved_again_without_downloads() {
+    let tools = tools();
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().canonicalize().unwrap();
+    let (plan, output) = partial_album(&tools, &root);
+    let album = output.path();
+    let workdir = root.join("album-work");
+    let saved = album.join("01 - Dr. Song.m4a");
+    let original = fs::read(&saved).unwrap();
+    let cover = album.join("cover.jpg");
+    let collision = album.join("Second song.mp3");
+    let cancel = Cancellation::default();
 
     // Simulate another writer claiming the previewed name during preparation.
     // The save must preserve that file, and a retry should choose the next name.
@@ -1049,16 +1133,35 @@ fn organized_album_fills_the_songs_folder_and_can_be_saved_again_without_downloa
 #[test]
 #[ignore = "Requires locally installed FFmpeg"]
 fn interrupted_album_restores_the_staged_sidecars_after_all_audio_was_published() {
-    assert_interrupted_album_restores_sidecars(false);
+    assert_interrupted_album_restores_sidecars(ResumeCase::Unchanged);
 }
 
 #[test]
 #[ignore = "Requires locally installed FFmpeg"]
 fn explicitly_resuming_an_older_album_job_restores_its_staged_sidecars() {
-    assert_interrupted_album_restores_sidecars(true);
+    assert_interrupted_album_restores_sidecars(ResumeCase::Unmarked);
 }
 
-fn assert_interrupted_album_restores_sidecars(legacy: bool) {
+#[test]
+#[ignore = "Requires locally installed FFmpeg"]
+fn changing_access_restores_the_staged_sidecars_without_rewriting_audio() {
+    assert_interrupted_album_restores_sidecars(ResumeCase::ChangedAccess);
+}
+
+#[test]
+#[ignore = "Requires locally installed FFmpeg"]
+fn resumed_publication_rechecks_audio_before_publishing_sidecars() {
+    assert_interrupted_album_restores_sidecars(ResumeCase::Moved);
+}
+
+enum ResumeCase {
+    Unchanged,
+    Unmarked,
+    ChangedAccess,
+    Moved,
+}
+
+fn assert_interrupted_album_restores_sidecars(case: ResumeCase) {
     let tools = tools();
     let fixture = tempfile::tempdir().unwrap();
     let root = fixture.path().canonicalize().unwrap();
@@ -1104,22 +1207,26 @@ fn assert_interrupted_album_restores_sidecars(legacy: bool) {
         export_organized_album(&tools, &plan, &other_output, &workdir, &cancel, |_| {}).unwrap();
     assert!(result.playlist_path.is_none());
     assert!(!other.join("manifest.json").exists());
+    let marker = workdir.join("album-publication");
+    let original_marker = fs::read(&marker).unwrap();
+    assert!(
+        resume_organized_album(&tools, &plan, &other_output, &workdir, &cancel, |_| {}).is_err()
+    );
+    assert_eq!(fs::read(&marker).unwrap(), original_marker);
+    assert!(!other.join("manifest.json").exists());
 
     fs::remove_file(&blocker).unwrap();
-    if legacy {
+    if matches!(case, ResumeCase::Unmarked) {
         fs::remove_file(workdir.join("album-publication")).unwrap();
         // An ordinary save never guesses that an unbound cache is a legacy job.
         export_organized_album(&tools, &plan, &output, &workdir, &cancel, |_| {}).unwrap();
         assert!(!album.join("manifest.json").exists());
         assert!(!album.join("playlist.m3u").exists());
-
-        let mut edited = plan.clone();
-        edited.tracks[0].metadata.artist = "Different artist".into();
-        assert!(
-            resume_organized_album(&tools, &edited, &output, &workdir, &cancel, |_| {}).is_err()
-        );
-        assert!(!album.join("manifest.json").exists());
     }
+    let mut edited = plan.clone();
+    edited.tracks[0].metadata.artist = "Different artist".into();
+    assert!(resume_organized_album(&tools, &edited, &output, &workdir, &cancel, |_| {}).is_err());
+    assert!(!album.join("manifest.json").exists());
     let interrupted = Cancellation::default();
     let result = resume_organized_album(&tools, &plan, &output, &workdir, &interrupted, |_| {
         interrupted.cancel();
@@ -1129,6 +1236,25 @@ fn assert_interrupted_album_restores_sidecars(legacy: bool) {
     assert!(!album.join("manifest.json").exists());
     assert!(!album.join("playlist.m3u").exists());
 
+    match case {
+        ResumeCase::ChangedAccess => {
+            plan.auth.browser = Some(Browser::Firefox);
+            plan.auth.browser_profile = Some("fictional".into());
+        }
+        ResumeCase::Moved => {
+            let moved = root.join("moved.m4a");
+            let raced = resume_organized_album(&tools, &plan, &output, &workdir, &cancel, |_| {
+                fs::rename(&audio, &moved).unwrap();
+            });
+            assert!(matches!(raced, Err(EngineError::Invalid(_))));
+            assert!(!album.join("artwork/01.jpg").exists());
+            assert!(!album.join("manifest.json").exists());
+            assert!(!album.join("playlist.m3u").exists());
+            assert!(workdir.join("album-publication").is_file());
+            fs::rename(moved, &audio).unwrap();
+        }
+        ResumeCase::Unchanged | ResumeCase::Unmarked => {}
+    }
     let result = resume_organized_album(&tools, &plan, &output, &workdir, &cancel, |event| {
         assert_eq!(
             event.stage, "packaging",
@@ -1139,6 +1265,7 @@ fn assert_interrupted_album_restores_sidecars(legacy: bool) {
     let summary = result.album_save.unwrap();
     assert_eq!((summary.added, summary.kept), (0, 1));
     assert_eq!(fs::read(&audio).unwrap(), saved);
+    assert!(!workdir.join("album-publication").exists());
     assert_eq!(
         fs::read(album.join("artwork/01.jpg")).unwrap(),
         fs::read(cover).unwrap()

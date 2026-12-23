@@ -7,7 +7,7 @@ use lofty::{config::ParseOptions, file::TaggedFileExt, probe::Probe, tag::ItemKe
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    io::ErrorKind,
+    io::{ErrorKind, Seek},
     path::Path,
 };
 
@@ -160,8 +160,27 @@ pub(crate) fn open_existing_track(path: &Path) -> std::io::Result<fs::File> {
     Ok(file)
 }
 
+pub(crate) fn changed_album_track() -> EngineError {
+    EngineError::Invalid("An existing album track changed. Retry to check the folder again.".into())
+}
+
+/// Recheck the scan's match on the same handle used for the manifest hash.
+/// Another recording may have taken the name while earlier tracks downloaded.
+pub(crate) fn open_matched_track(path: &Path, source_url: &str) -> Result<fs::File> {
+    let mut file = open_existing_track(path).map_err(|_| changed_album_track())?;
+    let source = read_source(&file).ok_or_else(changed_album_track)?;
+    if Some(source) != source_key(source_url) {
+        return Err(changed_album_track());
+    }
+    file.rewind()?;
+    Ok(file)
+}
+
 fn saved_source(path: &Path) -> Option<String> {
-    let file = open_existing_track(path).ok()?;
+    read_source(&open_existing_track(path).ok()?)
+}
+
+fn read_source(file: &fs::File) -> Option<String> {
     let tagged = Probe::new(file)
         .options(
             ParseOptions::new()
