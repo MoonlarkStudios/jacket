@@ -194,12 +194,28 @@ fn header(app: &App, compact: bool) -> Element<'_, Message> {
     };
     let bar = container(
         row![
-            svg(svg::Handle::from_memory(include_bytes!(
-                "../../../../branding/jacket/svg/jacket-mark.svg"
-            )))
-            .width(33)
-            .height(26),
-            text("Jacket").font(style::semibold()).size(18),
+            focus_button::wrap(
+                "home",
+                button(
+                    row![
+                        svg(svg::Handle::from_memory(include_bytes!(
+                            "../../../../branding/jacket/svg/jacket-mark.svg"
+                        )))
+                        .width(33)
+                        .height(26),
+                        text("Jacket")
+                            .font(style::semibold())
+                            .size(18)
+                            .color(p.colors.text),
+                    ]
+                    .spacing(7)
+                    .align_y(Alignment::Center),
+                )
+                .padding([4, 6])
+                .style(p.quiet()),
+                app.can_go_home().then_some(Message::Home),
+                p.colors.accent,
+            ),
             space::horizontal(),
             super::selection::trigger(app),
             utility(

@@ -2116,3 +2116,57 @@ fn downloads_dropdown_and_page_preserve_the_current_album_review() {
     assert_eq!(app.review.as_ref().unwrap().identity(), identity);
     assert_eq!(app.track_scroll, 52.0);
 }
+
+#[test]
+fn home_clears_an_untouched_review_and_search_and_lands_on_find_music() {
+    let (_root, desktop) = desktop();
+    let mut app = app(desktop);
+    app.review = None;
+    app.catalog_snapshot("catalog-album");
+    let _ = app.update(Message::Home);
+    assert_eq!(app.panel, Panel::Workspace);
+    assert!(app.catalog.visible && app.catalog.search_home());
+    assert!(app.catalog.query.is_empty() && app.catalog.searched.is_empty());
+    assert!(app.catalog.hits().is_empty());
+    assert!(app.review.is_none() && app.url.is_empty());
+}
+
+#[test]
+fn home_confirms_before_discarding_saved_edits() {
+    let (_root, desktop) = desktop();
+    let mut app = app(desktop.clone());
+    let draft = app.review.as_ref().expect("review").draft();
+    persist_review(&desktop, draft).expect("saved review");
+
+    let _ = app.update(Message::Home);
+    assert_eq!(app.panel, Panel::StartOver);
+    let _ = app.update(Message::ClosePanel);
+    assert_eq!(app.panel, Panel::Workspace);
+    assert!(app.review.is_some());
+
+    let _ = app.update(Message::Home);
+    let _ = app.update(Message::ConfirmHome);
+    let identity = app
+        .review
+        .as_ref()
+        .expect("kept until discarded")
+        .identity();
+    let discarded = desktop
+        .discard_review(&identity.session_id, identity.revision + 1)
+        .expect("discard review");
+    let _ = app.update(Message::ReviewDiscarded(Ok(discarded)));
+    assert!(app.review.is_none());
+    assert!(app.catalog.visible && app.catalog.search_home());
+    assert_eq!(app.panel, Panel::Workspace);
+}
+
+#[test]
+fn home_waits_for_pending_saves() {
+    let (_root, desktop) = desktop();
+    let mut app = app(desktop);
+    app.save_pending = 1;
+    let _ = app.update(Message::Home);
+    assert!(app.review.is_some());
+    assert!(!app.catalog.visible);
+    assert_eq!(app.panel, Panel::Workspace);
+}

@@ -89,6 +89,9 @@ impl App {
             || self.close_after_job
             || self.save_pending > 0
     }
+    pub fn can_go_home(&self) -> bool {
+        !self.busy() && self.intake.is_none() && !self.panel.review_tool()
+    }
     pub fn can_export(&self) -> bool {
         self.can_preview() && !self.example
     }
@@ -799,6 +802,9 @@ impl App {
             Message::ReviewDiscarded(result) => {
                 self.dialog_open = false;
                 match result {
+                    Ok(true) if self.panel == Panel::StartOver && !self.close_after_job => {
+                        return self.go_home()
+                    }
                     Ok(true) => return self.finish_editor(),
                     Ok(false) => {
                         self.error = Some(
@@ -810,6 +816,10 @@ impl App {
                 if self.close_after_job {
                     return self.close();
                 }
+            }
+            Message::Home if self.can_go_home() => return self.start_over(),
+            Message::ConfirmHome if self.can_go_home() && self.panel == Panel::StartOver => {
+                return self.discard_and_go_home()
             }
             Message::Resume if !self.busy() && !self.panel.review_tool() => {
                 if let (Some(desktop), Some(record)) = (&self.desktop, self.recovery.clone()) {

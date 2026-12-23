@@ -42,6 +42,7 @@ pub enum Panel {
     Crop,
     Replace,
     Discard,
+    StartOver,
     Close,
 }
 
@@ -139,6 +140,8 @@ pub enum Message {
     DismissError,
     Reset,
     ConfirmReset,
+    Home,
+    ConfirmHome,
     Resume,
     DismissRecovery,
     DownloadQueued(CompletionIdentity, Result<Box<Download>, String>),
