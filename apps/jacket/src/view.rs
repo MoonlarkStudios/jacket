@@ -22,4 +22,5 @@ mod song;
 mod workspace;
 
 pub(crate) use components::{duration, track_count};
+pub(crate) use preview::copy_preview;
 pub use shell::view;

@@ -12,7 +12,7 @@ use jacket_core::{SourceIntent, SourceLink};
 pub fn view(app: &App) -> Element<'_, Message> {
     stack![
         responsive(move |size| view_at(app, size)),
-        Element::new(super::shortcuts::Shortcuts)
+        Element::new(super::shortcuts::Shortcuts(app.panel))
     ]
     .into()
 }

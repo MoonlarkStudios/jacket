@@ -3,15 +3,62 @@ use super::components::{self, CoverContext};
 use crate::app::{App, Message};
 use crate::icons::{self, Icon};
 use crate::style::{self, Presentation};
-use audio_engine::{
-    AlbumTrackState, ArtworkMode, AudioFormat, ExportPlan, ExportPreview, Metadata, OutputKind,
-};
-use iced::widget::{button, column, container, row, rule, text, Column};
-use iced::{Alignment, Element, Length};
+use audio_engine::{AlbumTrackState, ArtworkMode, ExportPlan, ExportPreview, Metadata, OutputKind};
+use iced::advanced::widget::{operate, operation, Id, Operation};
+use iced::widget::{column, container, row, rule, text, Column};
+use iced::{Alignment, Element, Length, Rectangle, Task};
 use std::collections::HashSet;
+
+#[cfg(test)]
+mod keyboard_tests;
 
 const MAX_AUDIO_ROWS: usize = 200;
 const MAX_EXTRA_ROWS: usize = 16;
+pub(super) const CONTENT_ID: &str = "export-preview-content";
+
+/// Copy the same filenames, tag values and warnings as the preview, including
+/// rows below the fold. Only traverse the preview body, never the rest of the app.
+pub(crate) fn copy_preview() -> Task<Message> {
+    operate(preview_text()).then(iced::clipboard::write)
+}
+
+fn preview_text() -> impl Operation<String> {
+    operation::scope(Id::new(CONTENT_ID), PreviewText::default())
+}
+
+#[derive(Default)]
+struct PreviewText {
+    lines: Vec<String>,
+    previous: Rectangle,
+}
+
+impl Operation<String> for PreviewText {
+    fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation<String>)) {
+        visit(self);
+    }
+
+    fn text(&mut self, _: Option<&Id>, bounds: Rectangle, value: &str) {
+        // Keep adjacent fields on one line, e.g. a filename and its extension.
+        let adjacent = bounds.x >= self.previous.x + self.previous.width
+            && bounds.y < self.previous.y + self.previous.height
+            && bounds.y + bounds.height > self.previous.y;
+        if let Some(line) = self.lines.last_mut().filter(|_| adjacent) {
+            line.push(' ');
+            line.push_str(value);
+        } else {
+            self.lines.push(value.to_owned());
+        }
+        self.previous = bounds;
+    }
+
+    fn finish(&self) -> operation::Outcome<String> {
+        if self.lines.is_empty() {
+            operation::Outcome::None
+        } else {
+            operation::Outcome::Some(self.lines.join("\n"))
+        }
+    }
+}
 
 pub fn view(app: &App, compact: bool) -> Element<'_, Message> {
     let (Some(preview), Some(plan)) = (&app.preview, app.preview_plan()) else {
@@ -77,12 +124,13 @@ pub fn view(app: &App, compact: bool) -> Element<'_, Message> {
     };
     let mut body = column![hero].spacing(14).width(Length::Fill);
     if app.preview_cover_error.is_some() {
-        body = body.push(
-            button("Retry cover preview")
-                .padding([5, 0])
-                .on_press_maybe((!app.busy()).then_some(Message::RetryArtwork))
-                .style(p.quiet()),
-        );
+        body = body.push(components::action(
+            p,
+            "retry-preview-cover",
+            "Retry cover preview",
+            (!app.busy()).then_some(Message::RetryArtwork),
+            components::Emphasis::Quiet,
+        ));
     }
     if plan.output_kind == OutputKind::File {
         if let Some(track) = preview.tracks.first() {
@@ -121,8 +169,13 @@ pub fn view(app: &App, compact: bool) -> Element<'_, Message> {
             }
         }
     }
-    if app.music_file_path().is_some() {
-        // The footer already shows the whole organized path and its format.
+    if let Some(stem) = app.music_file_path() {
+        // The footer shortens long destinations. Keep the complete filename
+        // available here and in the text preview.
+        if let Some(name) = stem.file_name() {
+            let name = super::destination::full_path(name.as_ref(), plan.format);
+            body = body.push(tag("Audio file", name, p));
+        }
         return with_warnings(body, preview, p).into();
     }
     let organized = app.is_album_folder() && app.library().is_some() && !app.example;
@@ -132,12 +185,13 @@ pub fn view(app: &App, compact: bool) -> Element<'_, Message> {
             Some(Err(error)) => {
                 return body
                     .push(text(error).size(13).color(p.colors.warning))
-                    .push(
-                        button("Check folder again")
-                            .padding([7, 11])
-                            .style(p.secondary())
-                            .on_press_maybe((!app.busy()).then_some(Message::ScanAlbumFolder)),
-                    )
+                    .push(components::action(
+                        p,
+                        "retry-preview-folder",
+                        "Check folder again",
+                        (!app.busy()).then_some(Message::ScanAlbumFolder),
+                        components::Emphasis::Secondary,
+                    ))
                     .into();
             }
             None => {
@@ -306,20 +360,6 @@ pub fn view(app: &App, compact: bool) -> Element<'_, Message> {
             );
         }
     }
-    let provisional = preview
-        .tracks
-        .iter()
-        .any(|track| track.extension_provisional);
-    if provisional {
-        let note=match plan.format {
-            AudioFormat::Compatible=>"Extensions are confirmed after download: AAC and ALAC use .m4a; other sources use .mp3.",
-            AudioFormat::Preserve=>"The source codec determines the extension, confirmed after download.",
-            AudioFormat::Mp3=>"Final filenames are confirmed after download.",
-        };
-        body = body
-            .push(rule::horizontal(1).style(p.line()))
-            .push(text(note).size(12).color(p.colors.text_muted));
-    }
     with_warnings(body, preview, p).into()
 }
 
@@ -328,12 +368,16 @@ fn with_warnings<'a>(
     preview: &'a ExportPreview,
     p: Presentation,
 ) -> Column<'a, Message> {
-    for warning in preview
-        .warnings
-        .iter()
-        .filter(|warning| !warning.starts_with("Audio extensions"))
-    {
-        body = body.push(text(warning).size(12).color(p.colors.warning));
+    if !preview.warnings.is_empty() {
+        body = body.push(rule::horizontal(1).style(p.line()));
+    }
+    for warning in &preview.warnings {
+        let color = if warning.starts_with("Audio extensions") {
+            p.colors.text_muted
+        } else {
+            p.colors.warning
+        };
+        body = body.push(text(warning).size(12).color(color));
     }
     body
 }

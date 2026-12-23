@@ -1,13 +1,63 @@
-//! Scroll the named viewport containing the focused control just enough to reveal it.
+//! Keyboard navigation in scrollable views.
 use super::Message;
 use iced::advanced::widget::{operate, operation, Id, Operation};
 use iced::{Rectangle, Task, Vector};
 
 pub(crate) const CATALOG_SCROLL_ID: &str = "album-browser";
+pub(crate) const PANEL_SCROLL_ID: &str = "panel-body";
 const FOCUS_MARGIN: f32 = 4.0;
+
+pub(super) fn focus_and_reveal(id: String) -> Task<Message> {
+    iced::widget::operation::focus(id).chain(reveal())
+}
 
 pub(super) fn reveal() -> Task<Message> {
     operate(RevealFocused::default()).discard()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PanelScroll {
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    Start,
+    End,
+}
+
+impl Operation for PanelScroll {
+    fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
+        visit(self);
+    }
+
+    fn scrollable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        content: Rectangle,
+        _translation: Vector,
+        state: &mut dyn operation::Scrollable,
+    ) {
+        if id != Some(&Id::new(PANEL_SCROLL_ID)) {
+            return;
+        }
+        // Keep about one filename in view between pages, even after resizing.
+        let step = 40.0_f32.min(bounds.height / 2.0);
+        let page = bounds.height - step;
+        let y = match self {
+            Self::Up => -step,
+            Self::Down => step,
+            Self::PageUp => -page,
+            Self::PageDown => page,
+            Self::Start => -content.height,
+            Self::End => content.height,
+        };
+        state.scroll_by(
+            operation::scrollable::AbsoluteOffset { x: 0.0, y },
+            bounds,
+            content,
+        );
+    }
 }
 
 #[derive(Clone, Copy)]
