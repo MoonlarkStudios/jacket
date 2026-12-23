@@ -164,7 +164,13 @@ impl App {
                 self.downloads.updating.remove(&id);
                 match result {
                     Ok(item) => {
+                        let waiting = item.waiting();
                         self.downloads.insert(*item);
+                        if waiting {
+                            self.downloads.announce_retry(&id);
+                        } else {
+                            self.downloads.announce_outcome(&id);
+                        }
                         if self
                             .downloads
                             .repair

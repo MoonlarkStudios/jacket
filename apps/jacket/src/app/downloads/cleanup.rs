@@ -117,6 +117,7 @@ impl App {
                         for (id, result) in results {
                             match result {
                                 Ok(()) => {
+                                    downloads.forget_reveal(&id);
                                     cleared.insert(id);
                                 }
                                 Err(error) => {

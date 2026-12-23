@@ -6,7 +6,7 @@ pub use storage::{RetainedId, RetainedJob};
 use crate::desktop::PublishedExport;
 use crate::recovery::{self, Recovery};
 use crate::reviews::CompletionIdentity;
-use crate::{Desktop, Job};
+use crate::Desktop;
 use audio_engine::{ExportPlan, ExportResult, OrganizedOutput};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -296,7 +296,7 @@ impl Desktop {
         })
     }
 
-    pub fn start_download(&self, id: &str) -> Result<Job, String> {
+    pub(crate) fn claim_download(&self, id: &str) -> Result<(Recovery, Claim), String> {
         let mut queue = self.download_queue()?;
         if queue.active.is_some() {
             return Err("Wait for the active download to finish.".into());
@@ -311,13 +311,12 @@ impl Desktop {
         }
         queue.active = Some(id.to_owned());
         drop(queue);
-        self.export_record(
+        Ok((
             item.recipe,
-            resume,
-            Some(Claim {
+            Claim {
                 desktop: self.clone(),
-            }),
-        )
+            },
+        ))
     }
 
     pub fn cancel_waiting_download(&self, id: &str) -> Result<Download, String> {
@@ -535,6 +534,53 @@ mod tests {
             root.join("home"),
         )
         .unwrap()
+    }
+
+    fn assert_start_rejected(service: &Desktop, id: &str) {
+        let mut job = service.start_download(id).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(event) = job.poll() {
+                assert!(matches!(event, crate::Event::Failed(_)));
+                assert!(job.is_finished());
+                break;
+            }
+            assert!(Instant::now() < deadline, "stale download never rejected");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn startup_does_not_wait_for_the_queue_lock_and_early_cancel_is_durable() {
+        let root = tempfile::tempdir().unwrap();
+        let service = desktop(root.path());
+        let first = queue(&service, &song("First"), root.path().join("First"));
+        let next = queue(&service, &song("Second"), root.path().join("Second"));
+        let lock = service.download_queue().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let starter = service.clone();
+        let handle = std::thread::spawn(move || {
+            tx.send(starter.start_download(&first.recipe.job_id))
+                .unwrap();
+        });
+        let mut job = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("UI blocked acquiring queue lock")
+            .unwrap();
+        handle.join().unwrap();
+        assert!(job.poll().is_none());
+        job.cancel();
+        assert!(service.start_download(&next.recipe.job_id).is_err());
+        drop(lock);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while job.poll().is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(job.is_finished());
+        let saved = service.downloads().unwrap();
+        assert_eq!(saved[0].recipe.progress.stage, "cancelled");
+        assert!(saved[1].waiting());
+        assert!(service.download_queue().unwrap().active.is_none());
     }
 
     fn song(title: &str) -> Review {
@@ -770,10 +816,10 @@ mod tests {
         assert!(restored[0].retryable());
         assert_eq!(restored[1].recipe.job_id, next.recipe.job_id);
         assert!(restored[1].waiting());
-        assert!(service.start_download(&id).is_err());
+        assert_start_rejected(&service, &id);
         assert!(service.retry_download(&id).unwrap().waiting());
         service.remove_download(&next.recipe.job_id).unwrap();
-        assert!(service.start_download(&next.recipe.job_id).is_err());
+        assert_start_rejected(&service, &next.recipe.job_id);
         assert_eq!(service.downloads().unwrap().len(), 1);
     }
 
@@ -979,7 +1025,7 @@ mod tests {
         assert!(service.retained_jobs().unwrap().is_empty());
         let stopped = service.cancel_waiting_download(id).unwrap();
         assert!(stopped.retryable());
-        assert!(service.start_download(id).is_err());
+        assert_start_rejected(&service, id);
         assert_eq!(service.retained_jobs().unwrap().len(), 1);
         assert!(service.retry_download(id).unwrap().waiting());
     }
@@ -1072,7 +1118,7 @@ mod tests {
         let fallback = service.downloads().unwrap().pop().unwrap();
         assert!(fallback.saved());
         assert!(!fallback.retryable() && !fallback.can_reveal);
-        assert!(service.start_download(&id).is_err());
+        assert_start_rejected(&service, &id);
         let leftover = service.download_cache_root().join(&id);
         fs::create_dir_all(&leftover).unwrap();
         assert!(service.clear_saved_download(&id).is_err());

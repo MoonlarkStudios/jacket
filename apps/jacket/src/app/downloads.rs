@@ -1,11 +1,13 @@
 mod activity;
 mod cleanup;
+mod notice;
 mod repair;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use activity::Group;
 pub(crate) use cleanup::Cleanup;
+use notice::{Batch, Notice};
 use repair::Repair;
 
 use super::{persistence, App, Message, Panel};
@@ -17,7 +19,6 @@ use jacket_desktop::{Download, Event, Job};
 use jacket_desktop::{RetainedId, RetainedJob};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
 
 pub(crate) const DOWNLOADS_PANEL_ID: &str = "downloads-panel";
 pub(crate) const DOWNLOADS_LIST_ID: &str = "downloads-list";
@@ -47,7 +48,7 @@ pub enum DownloadAction {
     Changed(String, Result<Box<Download>, String>),
     Deleted(RetainedId, Result<(), String>),
     Cleared(Result<HistoryResults, String>),
-    Revealed(Result<(), String>),
+    Revealed(String, Result<(), String>),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -76,7 +77,8 @@ pub struct Downloads {
     job: Option<Job>,
     cancelling: bool,
     updating: BTreeSet<String>,
-    notice: Option<(String, Instant)>,
+    notice: Option<Notice>,
+    batches: Vec<Batch>,
     pub repair: Option<Repair>,
     pub storage: Option<Vec<RetainedJob>>,
     pub measuring: bool,
@@ -121,14 +123,6 @@ impl Downloads {
     pub fn outstanding(&self) -> usize {
         self.items.iter().filter(|item| item.waiting()).count()
             + usize::from(self.current().is_some())
-    }
-
-    pub(super) fn queued_notice(&mut self, label: String) {
-        self.notice = Some((label, Instant::now() + Duration::from_secs(8)));
-    }
-
-    pub fn notice(&self) -> Option<&str> {
-        self.notice.as_ref().map(|(label, _)| label.as_str())
     }
 
     pub fn status_for(&self, url: &str) -> Option<&'static str> {
@@ -218,13 +212,21 @@ impl App {
             Action::Reveal(id) => {
                 if let Some(desktop) = self.desktop.clone() {
                     self.downloads.error = None;
+                    let target = id.clone();
                     return persistence::background(
-                        move || desktop.reveal_download(&id),
-                        |result| Message::Downloads(Action::Revealed(result)),
+                        move || desktop.reveal_download(&target),
+                        move |result| Message::Downloads(Action::Revealed(id, result)),
                     );
                 }
             }
-            Action::Revealed(Err(error)) => self.downloads.error = Some(error),
+            Action::Revealed(id, Err(error)) => {
+                self.downloads.forget_reveal(&id);
+                if self.downloads.is_open() {
+                    self.downloads.error = Some(error);
+                } else {
+                    self.error = Some(error);
+                }
+            }
             _ => {}
         }
         Task::none()
@@ -239,12 +241,9 @@ impl App {
         self.notice = None;
         match result {
             Ok(item) => {
-                let label = format!(
-                    "Queued {} · {}",
-                    item.recipe.plan.title, item.recipe.output_path
-                );
-                self.downloads.queued_notice(label);
+                let id = item.recipe.job_id.clone();
                 self.downloads.insert(*item);
+                self.downloads.announce_submission(vec![id]);
                 let save = if self.consume_pick(&identity) {
                     self.save_picks()
                 } else {
@@ -287,7 +286,7 @@ impl App {
             .downloads
             .notice
             .as_ref()
-            .is_some_and(|(_, expires)| Instant::now() >= *expires)
+            .is_some_and(|notice| std::time::Instant::now() >= notice.expires)
         {
             self.downloads.notice = None;
         }
@@ -324,8 +323,10 @@ impl App {
             if !job.is_finished() {
                 return;
             }
+            let id = job.id().to_owned();
             self.downloads.finished_in_run += 1;
             self.downloads.job = None;
+            self.downloads.announce_outcome(&id);
             self.downloads.cancelling = false;
         }
         if self.downloads.outstanding() == 0 {
@@ -363,6 +364,8 @@ impl App {
                 self.downloads.finished_in_run += 1;
                 item.recipe.progress.stage = "failed".into();
                 item.recipe.error = Some(error);
+                let id = item.recipe.job_id.clone();
+                self.downloads.announce_outcome(&id);
             }
         }
     }

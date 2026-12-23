@@ -554,7 +554,7 @@ impl Desktop {
         identity: Option<CompletionIdentity>,
     ) -> Result<Job, String> {
         let record = Self::export_recipe(plan, destination, organized, identity)?;
-        self.export_record(record, false, None)
+        self.export_record(record, false)
     }
 
     pub fn resume(&self, record: Recovery) -> Result<Job, String> {
@@ -564,7 +564,8 @@ impl Desktop {
         if record.plan.auth.managed_session.is_some() {
             return Err("Reconnect your session and start a new export.".into());
         }
-        self.export_record(record, true, None)
+        Self::export_paths(&record)?;
+        self.export_record(record, true)
     }
 
     pub(crate) fn export_recipe(
@@ -624,164 +625,174 @@ impl Desktop {
         Ok((output, organized))
     }
 
-    pub(crate) fn export_record(
-        &self,
-        mut record: Recovery,
-        resume: bool,
-        download: Option<downloads::Claim>,
-    ) -> Result<Job, String> {
-        let queued = download.is_some();
-        // Recheck paths immediately before a worker starts, even for a queued recipe.
-        let paths = if queued {
-            Self::export_paths(&record)
-        } else {
-            Ok(Self::export_paths(&record)?)
-        };
+    fn export_record(&self, record: Recovery, resume: bool) -> Result<Job, String> {
         let desktop = self.clone();
         Job::spawn(
             record.job_id.clone(),
-            if queued {
-                &self.0.download_admission
-            } else {
-                &self.0.admission
-            },
+            &self.0.admission,
+            move |cancel, events| desktop.run_export(record, resume, false, cancel, events),
+        )
+    }
+
+    /// Reserve the worker immediately. Loading and claiming the recipe can wait
+    /// on storage or a batch admission, so even startup is cancellable from iced.
+    /// A stale or unreadable recipe produces a terminal failure on the job.
+    pub fn start_download(&self, id: &str) -> Result<Job, String> {
+        if !recovery::valid_job_id(id) {
+            return Err("Invalid download identifier.".into());
+        }
+        let desktop = self.clone();
+        let id = id.to_owned();
+        Job::spawn(
+            id.clone(),
+            &self.0.download_admission,
             move |cancel, events| {
-                let _claim = download;
-                let work_root = if queued {
-                    desktop.download_cache_root()
-                } else {
-                    desktop.jobs_root()
-                };
-                let workdir = if queued {
-                    recovery::private_directory(&work_root)
-                        .and_then(|()| recovery::job_directory(&work_root, &record.job_id))
-                } else {
-                    recovery::job_directory(&work_root, &record.job_id)
-                };
-                let record_dir = if queued {
-                    recovery::job_directory(&desktop.downloads_root(), &record.job_id)
-                } else {
-                    workdir
-                        .as_ref()
-                        .map(Clone::clone)
-                        .map_err(|error| std::io::Error::other(error.to_string()))
-                }
-                .map_err(|error| error.to_string())?;
-                if queued {
-                    record.progress.stage = "starting".into();
-                    record.error = None;
-                    record
-                        .save(&record_dir)
-                        .map_err(|error| error.to_string())?;
-                }
-                let outcome = (|| -> Result<ExportResult, String> {
-                    let (output, organized) = paths?;
-                    let workdir = workdir.as_ref().map_err(|error| error.to_string())?;
-                    let _guard = (!queued || record.plan.auth.managed_session.is_some())
-                        .then(|| desktop.0.session.serial.lock())
-                        .transpose()
-                        .map_err(|_| "Session state is unavailable.")?;
-                    let mut plan = record.plan.clone();
-                    plan.auth = desktop.resolve_auth(&plan.auth)?;
-                    plan.shared_artwork_path = None;
-                    if matches!(plan.artwork_mode, audio_engine::ArtworkMode::Shared) {
-                        if let Some(id) = &plan.shared_artwork_asset {
-                            plan.shared_artwork_path =
-                                Some(artwork_assets::resolve(&desktop.artwork_root(), id)?);
-                        }
-                    }
-                    let tools = desktop.tools()?;
-                    if !queued {
-                        record
-                            .save(&record_dir)
-                            .map_err(|error| error.to_string())?;
-                    } else {
-                        recovery::private_directory(workdir).map_err(|error| error.to_string())?;
-                    }
-                    let result = (|| {
-                        cancel.check()?;
-                        let handoff = auth_session::materialize(
-                            &desktop.session_root(),
-                            &Keychain,
-                            &plan.auth,
-                        )
-                        .map_err(audio_engine::EngineError::Invalid)?;
-                        if let Some(handoff) = &handoff {
-                            plan.auth = handoff.auth.clone();
-                        }
-                        let emit = |progress: audio_engine::ProgressEvent| {
-                            let _ = record.record_progress(progress.clone(), &record_dir);
-                            // Progress is replaceable; a slow UI must never block file publication.
-                            let _ = events.try_send(Event::Progress(progress));
-                        };
-                        let result = match &organized {
-                            Some(organized) if organized.album_stems().is_some() => {
-                                let save_album = if resume {
-                                    audio_engine::resume_organized_album
-                                } else {
-                                    audio_engine::export_organized_album
-                                };
-                                save_album(&tools, &plan, organized, workdir, cancel, emit)
-                            }
-                            Some(organized) => audio_engine::export_organized_file(
-                                &tools, &plan, organized, workdir, cancel, emit,
-                            ),
-                            None => audio_engine::export_collection(
-                                &tools, &plan, &output, workdir, cancel, emit,
-                            ),
-                        };
-                        if result.is_ok() {
-                            if let Some(handoff) = handoff {
-                                let _ = handoff.persist(&desktop.session_root(), &Keychain);
-                            }
-                        }
-                        result
-                    })()
-                    .map_err(|error: audio_engine::EngineError| error.to_string());
-                    result
-                })();
-                match outcome {
-                    Ok(mut result) => {
-                        let workdir = workdir.expect("publication requires its work directory");
-                        if queued {
-                            let can_reveal =
-                                downloads::finish(&record_dir, &workdir, &mut record, &mut result);
-                            return Ok(Event::DownloadExported { result, can_reveal });
-                        }
-                        export_completion::finish(
-                            &desktop.0.reviews,
-                            &desktop.review_root(),
-                            &workdir,
-                            &mut record,
-                            &mut result,
-                        );
-                        if desktop.remember_export(&result).is_err() {
-                            result.warnings.push("Your files were saved, but Jacket could not verify their location for opening. Open the destination from your file manager.".into());
-                        }
-                        Ok(Event::Exported(result))
-                    }
-                    Err(message) => {
-                        record.progress.stage = if cancel.check().is_err() {
-                            "cancelled"
-                        } else {
-                            "failed"
-                        }
-                        .into();
-                        record.error = Some(message.clone());
-                        let checkpoint = if queued || record_dir.is_dir() {
-                            record.save_checkpoint(&record_dir)
-                        } else {
-                            Ok(())
-                        };
-                        Err(if checkpoint.is_err() {
-                            format!("{message} The recovery checkpoint could not be saved; downloaded media remains in the local cache.")
-                        } else {
-                            message
-                        })
-                    }
-                }
+                let (record, _claim) = desktop.claim_download(&id)?;
+                let resume = record.progress.stage == "retry-queued";
+                desktop.run_export(record, resume, true, cancel, events)
             },
         )
+    }
+
+    fn run_export(
+        &self,
+        mut record: Recovery,
+        resume: bool,
+        queued: bool,
+        cancel: &Cancellation,
+        events: &std::sync::mpsc::SyncSender<Event>,
+    ) -> Result<Event, String> {
+        let work_root = if queued {
+            self.download_cache_root()
+        } else {
+            self.jobs_root()
+        };
+        let workdir = if queued {
+            recovery::private_directory(&work_root)
+                .and_then(|()| recovery::job_directory(&work_root, &record.job_id))
+        } else {
+            recovery::job_directory(&work_root, &record.job_id)
+        };
+        let record_dir = if queued {
+            recovery::job_directory(&self.downloads_root(), &record.job_id)
+        } else {
+            workdir
+                .as_ref()
+                .map(Clone::clone)
+                .map_err(|error| std::io::Error::other(error.to_string()))
+        }
+        .map_err(|error| error.to_string())?;
+        if queued {
+            record.progress.stage = "starting".into();
+            record.error = None;
+            record
+                .save(&record_dir)
+                .map_err(|error| error.to_string())?;
+        }
+        let outcome = (|| -> Result<ExportResult, String> {
+            cancel.check().map_err(|error| error.to_string())?;
+            let (output, organized) = Self::export_paths(&record)?;
+            let workdir = workdir.as_ref().map_err(|error| error.to_string())?;
+            let _guard = (!queued || record.plan.auth.managed_session.is_some())
+                .then(|| self.0.session.serial.lock())
+                .transpose()
+                .map_err(|_| "Session state is unavailable.")?;
+            let mut plan = record.plan.clone();
+            plan.auth = self.resolve_auth(&plan.auth)?;
+            plan.shared_artwork_path = None;
+            if matches!(plan.artwork_mode, audio_engine::ArtworkMode::Shared) {
+                if let Some(id) = &plan.shared_artwork_asset {
+                    plan.shared_artwork_path =
+                        Some(artwork_assets::resolve(&self.artwork_root(), id)?);
+                }
+            }
+            let tools = self.tools()?;
+            if !queued {
+                record
+                    .save(&record_dir)
+                    .map_err(|error| error.to_string())?;
+            } else {
+                recovery::private_directory(workdir).map_err(|error| error.to_string())?;
+            }
+            let result = (|| {
+                cancel.check()?;
+                let handoff =
+                    auth_session::materialize(&self.session_root(), &Keychain, &plan.auth)
+                        .map_err(audio_engine::EngineError::Invalid)?;
+                if let Some(handoff) = &handoff {
+                    plan.auth = handoff.auth.clone();
+                }
+                let emit = |progress: audio_engine::ProgressEvent| {
+                    let _ = record.record_progress(progress.clone(), &record_dir);
+                    // Progress is replaceable; a slow UI must never block file publication.
+                    let _ = events.try_send(Event::Progress(progress));
+                };
+                let result = match &organized {
+                    Some(organized) if organized.album_stems().is_some() => {
+                        let save_album = if resume {
+                            audio_engine::resume_organized_album
+                        } else {
+                            audio_engine::export_organized_album
+                        };
+                        save_album(&tools, &plan, organized, workdir, cancel, emit)
+                    }
+                    Some(organized) => audio_engine::export_organized_file(
+                        &tools, &plan, organized, workdir, cancel, emit,
+                    ),
+                    None => audio_engine::export_collection(
+                        &tools, &plan, &output, workdir, cancel, emit,
+                    ),
+                };
+                if result.is_ok() {
+                    if let Some(handoff) = handoff {
+                        let _ = handoff.persist(&self.session_root(), &Keychain);
+                    }
+                }
+                result
+            })()
+            .map_err(|error: audio_engine::EngineError| error.to_string());
+            result
+        })();
+        match outcome {
+            Ok(mut result) => {
+                let workdir = workdir.expect("publication requires its work directory");
+                if queued {
+                    let can_reveal =
+                        downloads::finish(&record_dir, &workdir, &mut record, &mut result);
+                    return Ok(Event::DownloadExported { result, can_reveal });
+                }
+                export_completion::finish(
+                    &self.0.reviews,
+                    &self.review_root(),
+                    &workdir,
+                    &mut record,
+                    &mut result,
+                );
+                if self.remember_export(&result).is_err() {
+                    result.warnings.push("Your files were saved, but Jacket could not verify their location for opening. Open the destination from your file manager.".into());
+                }
+                Ok(Event::Exported(result))
+            }
+            Err(message) => {
+                record.progress.stage = if cancel.check().is_err() {
+                    "cancelled"
+                } else {
+                    "failed"
+                }
+                .into();
+                record.error = Some(message.clone());
+                let checkpoint = if queued || record_dir.is_dir() {
+                    record.save_checkpoint(&record_dir)
+                } else {
+                    Ok(())
+                };
+                Err(if checkpoint.is_err() {
+                    format!("{message} The recovery checkpoint could not be saved; downloaded media remains in the local cache.")
+                } else {
+                    message
+                })
+            }
+        }
     }
 
     pub fn browser_profiles(&self, browser: Browser) -> Catalog {

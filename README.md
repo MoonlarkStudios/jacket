@@ -102,6 +102,11 @@ The active download and items that need attention appear first. Choose **Open
 Downloads** to see the full queue. You can cancel a waiting or running job and
 retry it later, even after restarting Jacket.
 
+While browsing, a save notice shows the final location and offers **Show in
+folder** or **Open folder** when the result can be revealed. For a batch,
+Jacket counts saved, cancelled and remaining items, and flags any that need
+attention. Open Downloads for warnings and details.
+
 - **Retry** uses the same tracks, tags, artwork, destination and access settings.
 - **Retry options…** lets you choose another folder for just that download.
   Changing an organized album’s folder saves a separate copy of all selected
