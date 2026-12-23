@@ -93,6 +93,14 @@ background writes. Moving an edited one-off into the selection saves that
 snapshot before retiring the original. Source-only rows from older builds are
 still readable. Plans, access settings and filesystem checks stay transient.
 
+Selection saves and restores use the same validation. A draft can keep a
+legacy review identity. An unresolved source needs a UUID to start a review.
+If a selection cannot be read, Jacket leaves the original in place until the
+first new save. Before replacing it, Jacket keeps the old file under a unique
+`selection-backup-<uuid>.json` name in the data directory. If a cleanup write
+fails after a successful read, Jacket keeps the remaining picks in memory and
+reports the failure.
+
 The sidebar and compact selection use the same controller. One background
 lookup can run alongside catalog navigation. A library scan must finish for
 its album to be ready. Removing or changing the item invalidates a pending

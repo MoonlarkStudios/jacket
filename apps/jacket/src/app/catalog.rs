@@ -1295,7 +1295,7 @@ mod tests {
     use super::{
         artist_credit_id, song_album_id, CatalogAction, CatalogPage, CatalogPending, SEARCH_DELAY,
     };
-    use crate::app::{App, Panel};
+    use crate::app::{App, Message, Panel};
     use jacket_desktop::catalog::SearchKind;
     use jacket_desktop::youtube_music::AlbumPage;
     use jacket_desktop::CatalogEvent;
@@ -1592,35 +1592,54 @@ esac
     }
 
     #[test]
-    fn debounce_submits_only_the_latest_query_and_clearing_discards_results() {
-        let root = tempfile::tempdir().unwrap();
-        let (mut app, _) = App::new();
-        app.loading = false;
-        app.catalog_snapshot("catalog-results");
-        app.desktop = Some(
-            jacket_desktop::Desktop::with_directories(
-                root.path().join("data"),
-                root.path().join("cache"),
-                root.path().join("resources"),
-                root.path().join("home"),
-            )
-            .unwrap(),
-        );
+    fn search_timer_submits_the_latest_query_and_respects_clear_with_or_without_picks() {
+        for sidebar in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let (mut app, _) = App::new();
+            app.loading = false;
+            app.selection.wide = true;
+            app.catalog_snapshot(if sidebar {
+                "catalog-selection"
+            } else {
+                "catalog-results"
+            });
+            assert_eq!(app.selection.in_sidebar(), sidebar);
+            // Shadow any configured development helper with a non-executable fixture.
+            let resources = root.path().join("resources");
+            let bin = resources.join("catalog-tools/bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::write(bin.join("youtube-music"), []).unwrap();
+            app.desktop = Some(
+                jacket_desktop::Desktop::with_directories(
+                    root.path().join("data"),
+                    root.path().join("cache"),
+                    resources,
+                    root.path().join("home"),
+                )
+                .unwrap(),
+            );
 
-        let now = Instant::now();
-        app.catalog.edit_query("Daf".into(), now);
-        let last_key = now + Duration::from_millis(100);
-        app.catalog.edit_query("Daft Punk".into(), last_key);
-        assert_eq!(app.tick_catalog_search(now + SEARCH_DELAY).units(), 0);
-        assert_eq!(app.catalog.searched, "The Paper Trails");
-        assert!(app.tick_catalog_search(last_key + SEARCH_DELAY).units() > 0);
-        assert_eq!(app.catalog.searched, "Daft Punk");
-        assert_eq!(app.tick_catalog_search(last_key + SEARCH_DELAY).units(), 0);
+            let now = Instant::now();
+            app.catalog.edit_query("Daf".into(), now);
+            let last_key = now + Duration::from_millis(100);
+            app.catalog.edit_query("Daft Punk".into(), last_key);
+            assert_eq!(app.catalog.search_due, Some(last_key + SEARCH_DELAY));
+            assert_eq!(app.tick_catalog_search(now + SEARCH_DELAY).units(), 0);
+            assert_eq!(app.catalog.searched, "The Paper Trails");
+            app.catalog.search_due = Some(Instant::now());
+            let _ = app.update(Message::Tick);
+            assert_eq!(app.catalog.searched, "Daft Punk");
+            assert!(app.catalog.search_due.is_none());
+            assert!(matches!(app.catalog.pending, Some(CatalogPending::Search)));
 
-        app.catalog.edit_query("  ".into(), last_key);
-        assert!(app.catalog.searched.is_empty());
-        assert!(app.catalog.hits().is_empty());
-        assert!(app.catalog.search_due.is_none());
+            let _ = app.update(Message::Catalog(CatalogAction::Query("Another".into())));
+            assert!(app.catalog.search_due.is_some());
+            let _ = app.update(Message::Catalog(CatalogAction::ClearSearch));
+            let _ = app.update(Message::Tick);
+            assert!(app.catalog.searched.is_empty());
+            assert!(app.catalog.hits().is_empty());
+            assert!(app.catalog.search_due.is_none());
+        }
     }
 
     #[test]

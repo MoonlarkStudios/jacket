@@ -17,7 +17,7 @@ mod drafts;
 mod preparation;
 mod storage;
 
-pub(super) use storage::{restore, save};
+pub(super) use storage::{restore, Restored};
 
 #[cfg(test)]
 mod tests;
@@ -167,6 +167,7 @@ pub struct Selection {
     pub error: Option<String>,
     pub save_error: Option<String>,
     pub saving: bool,
+    preserve_original: bool,
     dirty: bool,
     job: Option<(Option<String>, Job)>,
 }
@@ -322,9 +323,9 @@ impl App {
             return Task::none();
         }
         self.selection.saving = true;
-        let picks = self.selection.items.clone();
+        let snapshot = self.selection.snapshot();
         persistence::background(
-            move || save(&desktop, &picks),
+            move || snapshot.save(&desktop),
             |result| Message::Selection(SelectionAction::Saved(result)),
         )
     }
@@ -496,6 +497,9 @@ impl App {
             Action::Saved(result) => {
                 self.selection.saving = false;
                 self.selection.save_error = result.err();
+                if self.selection.save_error.is_none() {
+                    self.selection.preserve_original = false;
+                }
                 if self.selection.items.is_empty() && self.selection.save_error.is_some() {
                     self.catalog.error = Some("Couldn’t update your saved selection. Previous picks may return after restarting.".into());
                 }

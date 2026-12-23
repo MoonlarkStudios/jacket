@@ -84,11 +84,12 @@ impl App {
                     .selection
                     .save_error
                     .as_ref()
-                    .map(|_| self.selection.items.clone());
+                    .map(|_| self.selection.snapshot());
                 return persistence::background(
                     move || {
-                        if let Some(picks) = retry {
-                            super::selection::save(&desktop, &picks)
+                        if let Some(snapshot) = retry {
+                            snapshot
+                                .save(&desktop)
                                 .map_err(|e| format!("Couldn’t save selection. {e}"))?;
                         }
                         persistence::persist_before_close(&desktop, draft, appearance)

@@ -321,6 +321,69 @@ fn example_edits_and_appearance_restore_the_previous_review_without_saving() {
 }
 
 #[test]
+fn resuming_keeps_access_local_to_the_recorded_job() {
+    use audio_engine::{AuthOptions, Browser};
+    use jacket_desktop::recovery::Recovery;
+    use std::time::{Duration, Instant};
+
+    enum Outcome {
+        Failed,
+        Cancelled,
+        Completed,
+    }
+
+    let profile = AuthOptions {
+        browser: Some(Browser::Firefox),
+        browser_profile: Some("fictional".into()),
+        ..Default::default()
+    };
+    for (current, recorded) in [
+        (AuthOptions::default(), profile.clone()),
+        (profile, AuthOptions::default()),
+    ] {
+        for outcome in [Outcome::Failed, Outcome::Cancelled, Outcome::Completed] {
+            let (root, desktop) = desktop();
+            let mut app = app(desktop);
+            app.auth = current.clone();
+            let mut plan = app.review.as_ref().unwrap().plan(recorded.clone()).unwrap();
+            // Neither direction can reach the downloader, even if the worker runs first.
+            plan.shared_artwork_asset = Some("missing".into());
+            app.recovery = Some(Recovery::new(
+                "isolated-job".into(),
+                plan,
+                root.path().join("album").to_string_lossy().into_owned(),
+            ));
+            let _ = app.update(Message::Resume);
+            assert!(app.job.is_some(), "{:?}", app.error);
+            assert_eq!(app.auth.browser, current.browser);
+            assert_eq!(app.auth.browser_profile, current.browser_profile);
+            match outcome {
+                Outcome::Completed => {
+                    // Simulate successful publication without downloading media.
+                    drop(app.job.take());
+                    app.finish_resumed_review(true);
+                }
+                Outcome::Failed | Outcome::Cancelled => {
+                    if matches!(outcome, Outcome::Cancelled) {
+                        let _ = app.update(Message::Cancel);
+                    }
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    while app.job.is_some() {
+                        assert!(Instant::now() < deadline, "resume worker did not stop");
+                        let _ = app.update(Message::Tick);
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    assert!(app.error.is_some());
+                }
+            }
+            assert!(app.resumed_previous.is_none());
+            assert_eq!(app.auth.browser, current.browser);
+            assert_eq!(app.auth.browser_profile, current.browser_profile);
+        }
+    }
+}
+
+#[test]
 fn resumed_export_preserves_an_unrelated_or_newer_review() {
     let (_root, desktop) = desktop();
     let mut app = app(desktop);

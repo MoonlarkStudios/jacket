@@ -169,7 +169,7 @@ impl App {
                     Ok(boot) => {
                         self.recovery = boot.recovery;
                         self.downloads.items = boot.downloads;
-                        self.selection.items = boot.picks;
+                        self.selection.install(boot.picks);
                         self.appearance = boot.appearance;
                         self.appearance_valid = boot.appearance_valid;
                         self.defaults = boot.defaults;
@@ -830,7 +830,6 @@ impl App {
                             self.review = Some(Review::from_plan(&record.plan));
                             self.catalog.visible = false;
                             self.url = record.plan.source_url.clone();
-                            self.auth = record.plan.auth.clone();
                             self.cover = None;
                             self.admit(Ok(job));
                             self.panel = Panel::Workspace;

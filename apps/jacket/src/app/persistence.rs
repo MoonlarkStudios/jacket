@@ -76,17 +76,33 @@ pub(super) fn load() -> Result<Boot, String> {
             }
         }
     };
-    let picks = super::selection::restore(&desktop, &downloads).unwrap_or_else(|error| {
+    let picks = super::selection::restore(&desktop, &downloads);
+    let selection_warning = match &picks {
+        Err(error) => Some(format!(
+            "Couldn’t restore your selection. {error} Jacket will back it up before saving new picks."
+        )),
+        Ok(restored) => restored
+            .cleanup_error
+            .as_ref()
+            .map(|error| format!("Couldn’t update your saved selection. {error}")),
+    };
+    if let Some(error) = selection_warning {
         warning = Some(
             warning
                 .take()
                 .map_or(error.clone(), |warning| format!("{warning} {error}")),
         );
-        Vec::new()
-    });
+    }
     // A crash between writing the selection and retiring the one-off must
     // not reopen a stale editor for an occurrence already in the selection.
-    let draft = draft.filter(|saved| !picks.iter().any(|pick| pick.id == saved.session_id));
+    let draft = draft.filter(|saved| {
+        !picks.as_ref().is_ok_and(|restored| {
+            restored
+                .items
+                .iter()
+                .any(|pick| pick.id == saved.session_id)
+        })
+    });
     Ok(Boot {
         picks,
         recovery: desktop.pending_export(),
@@ -228,14 +244,22 @@ pub(super) fn write_preferences(
     name: &str,
     prefs: &impl serde::Serialize,
 ) -> Result<(), String> {
+    let bytes = serde_json::to_vec(prefs).map_err(|e| e.to_string())?;
+    write_bytes(desktop, name, &bytes)
+}
+
+pub(super) fn write_bytes(desktop: &Desktop, name: &str, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
     let root = desktop.data_root();
     std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
     let mut file = tempfile::NamedTempFile::new_in(root).map_err(|e| e.to_string())?;
-    file.write_all(&serde_json::to_vec(prefs).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
+    file.write_all(bytes).map_err(|e| e.to_string())?;
     file.as_file().sync_all().map_err(|e| e.to_string())?;
     file.persist(root.join(name)).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    std::fs::File::open(root)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
