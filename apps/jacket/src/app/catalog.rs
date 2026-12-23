@@ -144,6 +144,11 @@ impl Catalog {
         matches!(self.page, CatalogPage::Search)
     }
 
+    /// An empty response is cached. A discarded or cancelled one is absent.
+    pub fn has_search_response(&self) -> bool {
+        self.query.trim() == self.searched && self.results.contains_key(&self.filter)
+    }
+
     pub fn link_input(&self) -> bool {
         let Some(first) = self.query.split_whitespace().next() else {
             return false;
@@ -287,7 +292,11 @@ impl Catalog {
             self.search_due = None;
             return;
         };
-        self.search_due = (terms != self.searched
+        let in_flight = terms == self.searched
+            && matches!(self.pending, Some(CatalogPending::Search))
+            && !self.cancelling;
+        self.search_due = (!self.has_search_response()
+            && !in_flight
             && terms.chars().take(201).count() <= 200
             && terms
                 .chars()
@@ -557,10 +566,9 @@ impl App {
                 {
                     self.catalog.filter = filter;
                     self.catalog.error = None;
-                    if self.catalog.search_terms().is_some_and(|query| {
-                        query != self.catalog.searched
-                            || !self.catalog.results.contains_key(&filter)
-                    }) {
+                    self.catalog.search_due = None;
+                    if self.catalog.search_terms().is_some() && !self.catalog.has_search_response()
+                    {
                         return self.update_catalog(CatalogAction::Search);
                     }
                     return self.catalog_scroll(0.0);
@@ -1640,6 +1648,53 @@ esac
             assert!(app.catalog.hits().is_empty());
             assert!(app.catalog.search_due.is_none());
         }
+    }
+
+    #[test]
+    fn returning_to_a_query_retries_a_discarded_response_for_the_current_filter() {
+        let (mut app, _) = App::new();
+        app.loading = false;
+        app.catalog_snapshot("catalog-results");
+        let hits = app.catalog.hits().to_vec();
+        let query = |app: &mut App, text: &str| {
+            let _ = app.update_catalog(CatalogAction::Query(text.into()));
+        };
+        query(&mut app, "Abba");
+        let _ = app.update_catalog(CatalogAction::Search);
+        app.catalog.pending = Some(CatalogPending::Search);
+        query(&mut app, "Abbax");
+        let _ = app.catalog_finished(Ok(CatalogEvent::Results { filter: None, hits }));
+        assert!(app.catalog.hits().is_empty());
+        query(&mut app, "Abba");
+        assert!(!app.catalog.has_search_response());
+        assert!(app.catalog.search_due.is_some());
+
+        // Editing back while the same lookup is live does not restart it.
+        let _ = app.update_catalog(CatalogAction::Search);
+        app.catalog.pending = Some(CatalogPending::Search);
+        query(&mut app, "Abbax");
+        query(&mut app, "Abba");
+        assert!(app.catalog.search_due.is_none());
+        let _ = app.catalog_finished(Ok(CatalogEvent::Results {
+            filter: None,
+            hits: Vec::new(),
+        }));
+        // An empty response is still a completed search, for this filter only.
+        query(&mut app, "Abbax");
+        query(&mut app, "Abba");
+        assert!(app.catalog.has_search_response());
+        assert!(app.catalog.search_due.is_none());
+        let _ = app.update_catalog(CatalogAction::Filter(Some(SearchKind::Songs)));
+        app.catalog.pending = Some(CatalogPending::Search);
+        app.catalog.cancelling = true;
+        query(&mut app, "Abbax");
+        query(&mut app, "Abba");
+        assert!(!app.catalog.has_search_response());
+        assert!(app.catalog.search_due.is_some());
+        let _ = app.catalog_finished(Err("Cancelled".into()));
+        let _ = app.update_catalog(CatalogAction::Filter(None));
+        assert!(app.catalog.has_search_response());
+        assert!(app.catalog.search_due.is_none());
     }
 
     #[test]
