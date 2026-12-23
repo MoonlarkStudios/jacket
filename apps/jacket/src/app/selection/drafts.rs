@@ -1,6 +1,6 @@
 //! A pick is either an unresolved source or a snapshot of an editable session.
 //! Only the focused Review receives edits. Persist snapshots without export plans.
-use super::{Pick, Source, MAX_PICKS};
+use super::{Pick, Removal, Source, MAX_PICKS};
 use crate::app::{download_settings::DownloadSettings, App, CatalogAction, Message, Panel};
 use audio_engine::Inspection;
 use iced::{widget::operation, Task};
@@ -125,6 +125,7 @@ impl App {
     }
 
     pub(in crate::app) fn consume_pick(&mut self, identity: &CompletionIdentity) -> bool {
+        self.selection.dismiss_removal();
         self.capture_selected();
         if self
             .selection
@@ -138,26 +139,78 @@ impl App {
         false
     }
 
-    pub(super) fn detach_pick(&mut self, id: &str) -> Task<Message> {
-        if self
-            .review
-            .as_ref()
-            .is_none_or(|review| review.identity().session_id != id)
-        {
+    pub(super) fn remove_pick(&mut self, id: &str) -> Task<Message> {
+        self.capture_selected();
+        let Some((index, pick)) = self.selection.remove(id) else {
             return Task::none();
-        }
-        // Removing a pick ends its durable session. A still-open editor becomes
-        // an independent one-off, so a delayed save cannot resurrect the pick.
-        let source = self.active_source().cloned();
-        if let Some(review) = &mut self.review {
+        };
+        // A still-open editor becomes an independent one-off. Its old session
+        // may have been retired when the review was added to the selection.
+        let mut detached_session = None;
+        let mut detach = Task::none();
+        if let Some(review) = self
+            .review
+            .as_mut()
+            .filter(|r| r.identity().session_id == id)
+        {
             review.detach();
-            self.selection.active = source.map(|source| (review.identity().session_id, source));
+            let session = review.identity().session_id;
+            self.selection.active = Some((session.clone(), pick.source.clone()));
+            detached_session = Some(session);
+            if self.needs_standalone_save() {
+                detach = self.autosave();
+            }
         }
-        if self.needs_standalone_save() {
-            self.autosave()
+        self.selection.removed = Some(Removal {
+            index,
+            pick,
+            detached_session,
+        });
+        self.selection.error = None;
+        self.selection.pending_edit = None;
+        let close = if self.selection.items.is_empty() && self.panel == Panel::Selection {
+            self.close_selection()
         } else {
             Task::none()
+        };
+        // The action becomes focusable once any standalone save finishes.
+        let focus = Task::batch([close, detach]).chain(operation::focus("undo-selection-removal"));
+        Task::batch([self.save_picks(), focus])
+    }
+
+    pub(super) fn undo_removal(&mut self) -> Task<Message> {
+        let Some(Removal {
+            index,
+            mut pick,
+            detached_session,
+        }) = self.selection.removed.take()
+        else {
+            return Task::none();
+        };
+        if let Some(session) = detached_session {
+            // Rejoin the current review, including any edits made since removal.
+            // added_pick captures it before the selection snapshot is saved.
+            if self
+                .review
+                .as_ref()
+                .is_none_or(|r| r.identity().session_id != session)
+            {
+                return Task::none();
+            }
+            pick.id = session;
+            pick.draft = None;
+            if self.selection.pending_edit.take().is_some() {
+                self.selection.error = None;
+            }
         }
+        self.selection.items.insert(index, pick);
+        let save = self.added_pick();
+        let focus = if self.showing_selection() {
+            "selection-back"
+        } else {
+            "review-selection"
+        };
+        Task::batch([save, operation::focus(focus)])
     }
 
     pub(in crate::app) fn toggle_current(&mut self) -> Task<Message> {
@@ -166,9 +219,7 @@ impl App {
         };
         let id = review.identity().session_id;
         if self.current_selected() {
-            let detach = self.detach_pick(&id);
-            self.selection.remove(&id);
-            return Task::batch([detach, self.save_picks()]);
+            return self.remove_pick(&id);
         }
         if self.selection.items.len() >= MAX_PICKS {
             self.error = Some(format!("Your selection holds up to {MAX_PICKS} items."));

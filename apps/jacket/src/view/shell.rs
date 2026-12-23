@@ -71,6 +71,15 @@ fn workspace_body(app: &App, compact: bool, width: f32) -> Element<'_, Message> 
             .push(source(app, compact))
             .push(rule::horizontal(1).style(p.line()));
     }
+    if !sidebar && app.panel == Panel::Workspace && !app.downloads.is_open() {
+        if let Some(notice) = super::selection::removal_notice(app) {
+            body = body.push(
+                container(notice)
+                    .padding([6, 18])
+                    .style(move |_| p.surface(p.colors.panel)),
+            );
+        }
+    }
     if let Some(error) = &app.error {
         body = body.push(notice(app, error, true));
     } else if let Some(note) = &app.notice {

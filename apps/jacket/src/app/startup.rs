@@ -233,6 +233,18 @@ impl App {
                     ) => {
                         app.catalog_snapshot(scenario);
                     }
+                    Some(scenario @ ("catalog-undo" | "catalog-undo-last")) => {
+                        app.catalog_snapshot("catalog-selection");
+                        let count = if scenario == "catalog-undo-last" {
+                            app.selection.items.len()
+                        } else {
+                            1
+                        };
+                        for _ in 0..count {
+                            let id = app.selection.items[0].id.clone();
+                            let _ = app.update_selection(super::SelectionAction::Remove(id));
+                        }
+                    }
                     Some(
                         scenario @ ("catalog-album"
                         | "catalog-album-review"

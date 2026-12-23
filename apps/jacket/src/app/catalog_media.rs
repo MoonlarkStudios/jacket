@@ -163,7 +163,7 @@ impl App {
                     .iter()
                     .filter_map(|pick| self.selection.artwork(pick))
                     .take(CACHE_SIZE.saturating_sub(urls.len()))
-                    .map(|url| (url.to_owned(), ThumbnailShape::Square)),
+                    .map(|url| (url, ThumbnailShape::Square)),
             );
         }
         let available = CONCURRENT_REQUESTS.saturating_sub(catalog.media.loading.len());

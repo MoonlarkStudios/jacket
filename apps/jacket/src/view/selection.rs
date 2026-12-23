@@ -208,7 +208,9 @@ fn entry<'a>(app: &'a App, pick: &'a Pick) -> Element<'a, Message> {
     ));
     let cover = thumbnail(
         app,
-        app.catalog.media.cover(app.selection.artwork(pick)),
+        app.catalog
+            .media
+            .cover(app.selection.artwork(pick).as_deref()),
         None,
         39.0,
     );
@@ -332,10 +334,48 @@ pub(super) fn review(app: &App) -> Element<'_, Message> {
     body.into()
 }
 
+pub(super) fn removal_notice(app: &App) -> Option<Element<'static, Message>> {
+    let title = app.selection.removed_title()?;
+    let p = app.presentation();
+    let enabled = !app.busy() && !app.catalog.confirm_replace && !app.downloads.is_open();
+    let title = destination::shorten(title, if app.selection.in_sidebar() { 21 } else { 45 });
+    let undo = action(
+        p,
+        "undo-selection-removal",
+        "Undo",
+        enabled.then_some(Message::Selection(Action::UndoRemoval)),
+        Emphasis::Secondary,
+    );
+    let dismiss = focus_button::wrap(
+        "dismiss-selection-removal",
+        button(icons::view(Icon::Close, p.colors.text_muted, 16.0))
+            .padding(7)
+            .style(p.quiet()),
+        enabled.then_some(Message::Selection(Action::DismissRemoval)),
+        p.colors.accent,
+    );
+    Some(
+        row![
+            text(format!("Removed {}", title.replace(['\r', '\n'], " ")))
+                .size(13)
+                .width(Length::Fill)
+                .wrapping(text::Wrapping::WordOrGlyph),
+            undo,
+            tooltip(dismiss, "Dismiss", tooltip::Position::Left),
+        ]
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .into(),
+    )
+}
+
 pub(super) fn actions(app: &App) -> Element<'_, Message> {
     let p = app.presentation();
     let list = &app.selection;
     let mut footer = column![].spacing(9);
+    if let Some(notice) = removal_notice(app) {
+        footer = footer.push(notice);
+    }
     if let Some(error) = &list.save_error {
         footer = footer
             .push(
@@ -380,16 +420,7 @@ pub(super) fn actions(app: &App) -> Element<'_, Message> {
             .size(13)
             .color(p.colors.text_muted),
     );
-    let label = if ready == 0 || list.items.len() == 1 {
-        "Queue selection".into()
-    } else if ready == list.items.len() {
-        format!("Queue all ({ready})")
-    } else {
-        format!(
-            "Queue {ready} ready item{}",
-            if ready == 1 { "" } else { "s" }
-        )
-    };
+    let label = list.queue_label();
     let queue = focus_button::wrap(
         "queue-selection",
         button(

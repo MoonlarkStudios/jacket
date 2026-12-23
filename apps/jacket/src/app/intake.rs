@@ -113,6 +113,7 @@ impl App {
             self.notice = Some("Lookup cancelled.".into());
             return self.focus_after_lookup_stop();
         }
+        self.selection.dismiss_removal();
         self.catalog.visible = false;
         self.catalog.clear_album_review();
         // Keep an explicit song/playlist choice available beside the link.
