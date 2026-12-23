@@ -283,6 +283,11 @@ impl App {
                             }
                         }
                     }
+                    Some("catalog-saved-notice") => {
+                        app.catalog_snapshot("catalog-results");
+                        app.downloads.example(super::DownloadSurface::Closed);
+                        app.downloads.announce_submission(vec!["example-1".into()]);
+                    }
                     Some(
                         scenario @ ("catalog-downloads"
                         | "catalog-downloads-page"

@@ -130,6 +130,18 @@ fn workspace_body(app: &App, compact: bool, width: f32) -> Element<'_, Message> 
             .height(Length::Fill)
             .into()
     };
+    // Keep the results scrollable above the receipt, including while a
+    // previous review is parked in the background.
+    let mut main = column![workspace].height(Length::Fill);
+    if app.panel == Panel::Workspace
+        && !app.downloads.is_open()
+        && (app.review.is_none() || (show_catalog && !app.reviewing_catalog_album()))
+    {
+        if let Some(notice) = downloads::notice(app) {
+            main = main.push(rule::horizontal(1).style(p.line())).push(notice);
+        }
+    }
+    let workspace = Element::from(main);
     let workspace = if sidebar {
         Element::from(
             row![
@@ -157,17 +169,6 @@ fn workspace_body(app: &App, compact: bool, width: f32) -> Element<'_, Message> 
                     ..iced::Padding::ZERO
                 }),
         ]);
-    } else if let Some(label) = app
-        .downloads
-        .notice()
-        .filter(|_| app.panel == Panel::Workspace && app.review.is_none())
-    {
-        content = content.push(
-            container(opaque(downloads::notice(app, label)))
-                .align_right(Length::Fill)
-                .align_bottom(Length::Fill)
-                .padding(12),
-        );
     }
     body.push(content).into()
 }

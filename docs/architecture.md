@@ -133,6 +133,11 @@ Queue position counts attempts in the current run. Track progress counts prepare
 tracks and comes from engine events. Waiting jobs stay in submission order.
 The popover and page prioritize active and interrupted work over saved history.
 
+Starting a queued download reserves a worker before it takes the queue lock.
+The worker checks that the recipe is still waiting, claims it and records
+startup before checking cancellation and the destination. Closing and Cancel
+can signal the job even while another admission is writing to disk.
+
 The worker forwards live progress to the UI and checkpoints changes to the
 completed track count, packaging and terminal states. A restart during a track
 can show the last completed count while its source remains available for retry.

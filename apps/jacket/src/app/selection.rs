@@ -398,13 +398,14 @@ impl App {
 
     fn selection_queued(&mut self, results: Result<Vec<SelectionResult>, String>) -> Task<Message> {
         self.dialog_open = false;
-        let mut count = 0;
+        let mut submitted = Vec::new();
         let mut navigation = Task::none();
         match results {
             Ok(results) => {
                 for entry in results {
                     match entry.result {
                         Ok(item) => {
+                            submitted.push(item.recipe.job_id.clone());
                             self.downloads.insert(item);
                             self.consume_pick(&entry.identity);
                             if self
@@ -414,7 +415,6 @@ impl App {
                             {
                                 navigation = self.finish_editor();
                             }
-                            count += 1;
                         }
                         Err(error) => {
                             self.selection
@@ -426,13 +426,9 @@ impl App {
             }
             Err(error) => self.selection.error = Some(error),
         }
-        if count > 0 {
-            self.downloads.queued_notice(format!(
-                "Queued {count} download{}",
-                if count == 1 { "" } else { "s" }
-            ));
-        }
+        let count = submitted.len();
         let save = if count > 0 {
+            self.downloads.announce_submission(submitted);
             self.save_picks()
         } else {
             Task::none()

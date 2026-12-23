@@ -85,30 +85,63 @@ pub(super) fn trigger(app: &App) -> Element<'_, Message> {
     )
 }
 
-pub(super) fn notice(app: &App, label: &str) -> Element<'static, Message> {
+pub(super) fn notice(app: &App) -> Option<Element<'static, Message>> {
+    let notice = app.downloads.notice()?;
     let p = app.presentation();
-    container(
-        row![
-            text(super::destination::shorten(label, 94))
-                .size(13)
-                .width(Length::Fill)
+    let (control_id, label, action) = if let Some((id, kind)) = &notice.reveal {
+        let label = if *kind == audio_engine::OutputKind::Folder {
+            "Open folder"
+        } else {
+            "Show in folder"
+        };
+        (
+            format!("notice-reveal-{id}"),
+            label,
+            Action::Reveal(id.clone()),
+        )
+    } else {
+        (
+            "view-downloads".to_string(),
+            "View Downloads",
+            Action::OpenPage,
+        )
+    };
+    let mut details = column![text(super::destination::shorten(&notice.title, 72))
+        .size(14)
+        .font(style::semibold())
+        .wrapping(text::Wrapping::WordOrGlyph)]
+    .spacing(4)
+    .width(Length::Fill);
+    if let Some(detail) = &notice.detail {
+        details = details.push(
+            text(super::destination::shorten(detail, 60))
+                .size(12)
+                .color(p.colors.text_muted)
                 .wrapping(text::Wrapping::WordOrGlyph),
-            control(
-                app,
-                "view-downloads",
-                "View Downloads".into(),
-                Action::OpenPage,
-                true
-            ),
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center),
+        );
+    }
+    let (icon, color) = if notice.warning {
+        (Icon::Info, p.colors.warning)
+    } else if notice.reveal.is_some() {
+        (Icon::Check, p.colors.success)
+    } else {
+        (Icon::Download, p.colors.accent)
+    };
+    Some(
+        container(
+            row![
+                icons::view(icon, color, 17.0),
+                details,
+                control(app, control_id, label.into(), action, !app.dialog_open),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        )
+        .padding([12, 14])
+        .width(Length::Fill)
+        .style(move |_| p.surface(p.colors.panel))
+        .into(),
     )
-    .padding([8, 12])
-    .width(Length::Fill)
-    .max_width(520)
-    .style(move |_| p.panel())
-    .into()
 }
 
 pub(super) fn dropdown(app: &App, width: f32) -> Element<'_, Message> {

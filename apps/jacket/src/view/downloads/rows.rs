@@ -143,7 +143,14 @@ pub(super) fn entry<'a>(app: &'a App, item: &'a Download, small: bool) -> Elemen
     }
     if !small {
         let path = &recipe.output_path;
-        let count = track_count(plan.tracks.len());
+        let count = item
+            .result
+            .as_ref()
+            .and_then(|result| result.album_save.as_ref())
+            .map_or_else(
+                || track_count(plan.tracks.len()),
+                |album| format!("{} added · {} already there", album.added, album.kept),
+            );
         let path_label = if active {
             shorten(path, 58)
         } else {

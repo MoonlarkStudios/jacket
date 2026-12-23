@@ -24,7 +24,7 @@ def capture_cases():
                          'catalog-undo', 'catalog-undo-last',
                          'catalog-artist', 'catalog-album', 'catalog-queue', 'catalog-song',
                          'catalog-picks', 'catalog-selection',
-                         'catalog-downloads', 'catalog-downloads-page',
+                         'catalog-downloads', 'catalog-downloads-page', 'catalog-saved-notice',
                          'catalog-retry', 'catalog-storage',
                          'catalog-editions', 'catalog-unavailable'):
                 yield compact, theme, page, ['--panel', page]
