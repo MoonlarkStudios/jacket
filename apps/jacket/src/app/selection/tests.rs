@@ -685,3 +685,27 @@ fn discarding_the_detached_review_cannot_restore_its_removed_pick() {
     let _ = app.update_selection(Action::UndoRemoval);
     assert!(app.selection.items.is_empty());
 }
+
+#[test]
+fn undo_clears_the_request_to_keep_an_already_restored_review() {
+    let mut app = browser();
+    app.selection.wide = true;
+    pick(&mut app, "abcdefghijk");
+    pick(&mut app, "bcdefghijkl");
+    let first = app.selection.items[0].id.clone();
+    let second = app.selection.items[1].id.clone();
+    let _ = app.update_selection(Action::Edit(first.clone()));
+    let _ = app.update(Message::Toggle(0, false));
+    let _ = app.update_selection(Action::Remove(first));
+    let _ = app.update_selection(Action::Edit(second.clone()));
+    assert_eq!(app.selection.pending_edit.as_ref(), Some(&second));
+    assert!(app.selection.error.is_some());
+
+    let _ = app.update_selection(Action::UndoRemoval);
+    assert!(app.current_selected());
+    assert!(app.selection.pending_edit.is_none());
+    assert!(app.selection.error.is_none());
+    let _ = app.update_selection(Action::Edit(second.clone()));
+    assert_eq!(app.review.as_ref().unwrap().identity().session_id, second);
+    assert_eq!(app.selection.items.len(), 2);
+}

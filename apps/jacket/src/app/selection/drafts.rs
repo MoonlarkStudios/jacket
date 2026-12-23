@@ -199,6 +199,9 @@ impl App {
             }
             pick.id = session;
             pick.draft = None;
+            if self.selection.pending_edit.take().is_some() {
+                self.selection.error = None;
+            }
         }
         self.selection.items.insert(index, pick);
         let save = self.added_pick();
