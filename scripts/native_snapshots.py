@@ -21,6 +21,7 @@ def capture_cases():
             for panel in ALBUM_PANELS:
                 yield compact, theme, panel or 'review', (['--panel', panel] if panel else [])
             for page in ('catalog', 'catalog-results', 'catalog-results-loading',
+                         'catalog-undo', 'catalog-undo-last',
                          'catalog-artist', 'catalog-album', 'catalog-queue', 'catalog-song',
                          'catalog-picks', 'catalog-selection',
                          'catalog-downloads', 'catalog-downloads-page',

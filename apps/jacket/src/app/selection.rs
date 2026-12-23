@@ -114,6 +114,8 @@ pub enum SelectionAction {
     Pasted(String),
     Open,
     Remove(String),
+    UndoRemoval,
+    DismissRemoval,
     Retry(String),
     Edit(String),
     ToggleCurrent,
@@ -144,11 +146,19 @@ impl Prepared {
     }
 }
 
+// Only an explicit removal is reversible. Jobs that consumed a pick own it.
+struct Removal {
+    index: usize,
+    pick: Pick,
+    detached_session: Option<String>,
+}
+
 #[derive(Default)]
 pub struct Selection {
     pub items: Vec<Pick>,
     pub prepared: HashMap<String, Result<Prepared, String>>,
     active: Option<(String, Source)>,
+    removed: Option<Removal>,
     scan: Option<(u64, String)>,
     generation: u64,
     pub pending_edit: Option<String>,
@@ -170,27 +180,50 @@ impl Selection {
         self.items.iter().any(|pick| pick.source.matches(kind, id))
     }
 
-    pub fn artwork<'a>(&'a self, pick: &'a Pick) -> Option<&'a str> {
-        self.prepared
+    pub fn artwork(&self, pick: &Pick) -> Option<String> {
+        match self
+            .prepared
             .get(&pick.id)
-            .and_then(|result| result.as_ref().ok())
-            .and_then(|item| item.plan.shared_artwork_url.as_deref())
-            .or_else(|| pick.source.artwork())
+            .and_then(|entry| entry.as_ref().ok())
+        {
+            Some(item) => crate::artwork::download_cover(&item.plan),
+            None => pick.source.artwork().map(str::to_owned),
+        }
     }
 
     pub fn looking_up(&self) -> bool {
         self.job.is_some()
     }
 
+    // Count and submit the same occurrences in selection order.
+    fn ready_items(&self) -> impl Iterator<Item = (&Prepared, &DownloadDestination)> {
+        self.items.iter().filter_map(|pick| {
+            let item = self.prepared.get(&pick.id)?.as_ref().ok()?;
+            Some((item, item.ready_destination()?))
+        })
+    }
+
     pub fn ready(&self) -> usize {
-        self.prepared
-            .values()
-            .filter(|result| {
-                result
-                    .as_ref()
-                    .is_ok_and(|entry| entry.ready_destination().is_some())
-            })
-            .count()
+        self.ready_items().count()
+    }
+
+    pub fn queue_label(&self) -> String {
+        let (items, tracks) = self
+            .ready_items()
+            .fold((0, 0), |(items, tracks), (item, _)| {
+                (items + 1, tracks + item.plan.tracks.len())
+            });
+        if items == 0 {
+            return "Queue selection".into();
+        }
+        let ready = if items < self.items.len() {
+            "ready "
+        } else {
+            ""
+        };
+        let unit = if items == 1 { "item" } else { "items" };
+        let track = if tracks == 1 { "track" } else { "tracks" };
+        format!("Queue {items} {ready}{unit} · {tracks} {track}")
     }
 
     pub fn pending(&self) -> usize {
@@ -203,7 +236,30 @@ impl Selection {
                 .count()
     }
 
-    fn remove(&mut self, id: &str) {
+    pub fn removed_title(&self) -> Option<&str> {
+        let pick = &self.removed.as_ref()?.pick;
+        let Some(draft) = &pick.draft else {
+            return Some(match &pick.source {
+                Source::Link(_) => "a link",
+                source => source.title(),
+            });
+        };
+        if let (audio_engine::OutputKind::File, [index]) =
+            (draft.preferences.output_kind, draft.selected.as_slice())
+        {
+            if let Some(track) = draft.inspection.tracks.get(*index) {
+                return Some(&track.metadata.title);
+            }
+        }
+        Some(&draft.preferences.title)
+    }
+
+    pub(super) fn dismiss_removal(&mut self) {
+        self.removed = None;
+    }
+
+    fn remove(&mut self, id: &str) -> Option<(usize, Pick)> {
+        let index = self.items.iter().position(|pick| pick.id == id)?;
         if let Some((active, job)) = self
             .job
             .as_mut()
@@ -212,7 +268,7 @@ impl Selection {
             *active = None;
             job.cancel();
         }
-        self.items.retain(|pick| pick.id != id);
+        let pick = self.items.remove(index);
         if self.pending_edit.as_deref() == Some(id) {
             self.pending_edit = None;
             self.error = None;
@@ -224,6 +280,7 @@ impl Selection {
         if self.scan.as_ref().is_some_and(|(_, key)| key == id) {
             self.scan = None;
         }
+        Some((index, pick))
     }
 
     pub(super) fn leave(&mut self) {
@@ -245,6 +302,7 @@ impl App {
     }
 
     fn added_pick(&mut self) -> Task<Message> {
+        self.selection.dismiss_removal();
         if self.selection.wide {
             self.selection.sidebar = true;
         }
@@ -313,19 +371,14 @@ impl App {
 
     fn ready_entries(&self) -> Vec<SelectedDownload> {
         self.selection
-            .items
-            .iter()
-            .filter_map(|pick| {
-                let prepared = self.selection.prepared.get(&pick.id)?.as_ref().ok()?;
-                let destination = prepared.ready_destination()?;
-                Some(SelectedDownload {
-                    identity: prepared.identity.clone(),
-                    plan: ExportPlan {
-                        auth: self.auth.clone(),
-                        ..prepared.plan.clone()
-                    },
-                    destination: destination.clone(),
-                })
+            .ready_items()
+            .map(|(prepared, destination)| SelectedDownload {
+                identity: prepared.identity.clone(),
+                plan: ExportPlan {
+                    auth: self.auth.clone(),
+                    ..prepared.plan.clone()
+                },
+                destination: destination.clone(),
             })
             .collect()
     }
@@ -492,6 +545,10 @@ impl App {
                 return Task::none()
             }
             Action::SaveAgain => return self.save_picks(),
+            Action::UndoRemoval if matches!(self.panel, Panel::Workspace | Panel::Selection) => {
+                return self.undo_removal();
+            }
+            Action::DismissRemoval => self.selection.dismiss_removal(),
             Action::KeepAndEdit => {
                 if let Some(id) = self.selection.pending_edit.take() {
                     self.selection.error = None;
@@ -523,7 +580,8 @@ impl App {
                     .find(|pick| pick.source.matches(kind, &key))
                 {
                     let id = item.id.clone();
-                    self.selection.remove(&id);
+                    self.catalog.error = None;
+                    return self.remove_pick(&id);
                 } else if self.selection.items.len() >= MAX_PICKS {
                     self.catalog.error =
                         Some(format!("Review your {MAX_PICKS} picks before adding more."));
@@ -535,8 +593,6 @@ impl App {
                 } else {
                     return Task::none();
                 }
-                self.catalog.error = None;
-                return self.save_picks();
             }
             Action::Paste if matches!(self.panel, Panel::Selection | Panel::Workspace) => {
                 return iced::clipboard::read()
@@ -547,6 +603,7 @@ impl App {
                     Ok(batch) => {
                         self.catalog.error = None;
                         self.selection.error = None;
+                        self.selection.dismiss_removal();
                         self.selection.items.extend(batch);
                         let save = self.save_picks();
                         if self.panel == Panel::Workspace && !self.selection.in_sidebar() {
@@ -554,9 +611,7 @@ impl App {
                         }
                         return save;
                     }
-                    Err(error) if self.panel == Panel::Selection => {
-                        self.selection.error = Some(error)
-                    }
+                    Err(error) if self.showing_selection() => self.selection.error = Some(error),
                     Err(error) => self.catalog.error = Some(error),
                 }
             }
@@ -576,16 +631,7 @@ impl App {
             }
             _ if !self.showing_selection()
                 || !matches!(self.panel, Panel::Selection | Panel::Workspace) => {}
-            Action::Remove(id) => {
-                let detach = self.detach_pick(&id);
-                self.selection.remove(&id);
-                self.selection.error = None;
-                let save = Task::batch([self.save_picks(), detach]);
-                if self.selection.items.is_empty() {
-                    return Task::batch([save, self.close_selection()]);
-                }
-                return save;
-            }
+            Action::Remove(id) => return self.remove_pick(&id),
             Action::Retry(id) => {
                 self.selection.error = None;
                 self.selection.prepared.remove(&id);

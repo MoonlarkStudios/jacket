@@ -140,6 +140,7 @@ impl App {
     }
 
     pub(super) fn clear_review(&mut self) {
+        self.selection.dismiss_removal();
         self.catalog.clear_album_review();
         self.editor = None;
         self.collection_editor_anchor = None;

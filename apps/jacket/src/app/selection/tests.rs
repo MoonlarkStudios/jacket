@@ -481,3 +481,207 @@ fn an_album_edited_from_the_sidebar_uses_the_same_detail_page() {
     assert!(app.catalog.search_home());
     assert_eq!(app.ready_entries()[0].plan.tracks.len(), 4);
 }
+
+#[test]
+fn malformed_links_stay_on_the_visible_selection_while_editing_a_song() {
+    for wide in [false, true] {
+        let mut app = browser();
+        app.selection.wide = wide;
+        pick(&mut app, "abcdefghijk");
+        let _ = app.update_catalog(crate::app::CatalogAction::OpenResult(
+            SearchKind::Songs,
+            "abcdefghijk".into(),
+        ));
+        if !wide {
+            let _ = app.update_selection(Action::Open);
+        }
+        assert!(app.showing_selection() && !app.catalog.visible);
+        let _ = app.update_selection(Action::Pasted(
+            "https://youtu.be/fixture0001\ninvalid".into(),
+        ));
+        assert_eq!(app.selection.items.len(), 1);
+        assert!(app.selection.error.as_deref().unwrap().contains("Link 2"));
+        assert!(app.catalog.error.is_none());
+    }
+}
+
+#[test]
+fn a_selected_song_uses_its_imported_cover_and_respects_omission() {
+    let mut app = browser();
+    app.selection.wide = true;
+    pick(&mut app, "abcdefghijk");
+    let _ = app.update_catalog(crate::app::CatalogAction::OpenResult(
+        SearchKind::Songs,
+        "abcdefghijk".into(),
+    ));
+    let (asset, file) = crate::example::cover().unwrap();
+    let expected = format!("owned-cover:{}", asset.id);
+    let _ = app.update(Message::CoverImported(Ok((asset, file.path().to_owned()))));
+    assert_eq!(
+        app.selection.artwork(&app.selection.items[0]),
+        Some(expected)
+    );
+    let _ = app.change_review(|review| {
+        review.preferences.artwork_mode = audio_engine::ArtworkMode::None;
+        review.changed()
+    });
+    assert_eq!(app.selection.artwork(&app.selection.items[0]), None);
+}
+
+#[test]
+fn queue_label_counts_only_ready_occurrences_and_their_selected_tracks() {
+    let mut app = browser();
+    app.selection.wide = true;
+    pick(&mut app, "defghijklmn");
+    assert_eq!(app.selection.queue_label(), "Queue 1 item · 1 track");
+    app.catalog_snapshot("catalog-album");
+    let _ = app.update_catalog(crate::app::CatalogAction::Review);
+    let _ = app.update_selection(Action::ToggleCurrent);
+    for index in [3, 4] {
+        let _ = app.update(Message::Toggle(index, false));
+    }
+    assert_eq!(app.selection.queue_label(), "Queue 2 items · 4 tracks");
+    let id = &app.selection.items[1].id;
+    app.selection
+        .prepared
+        .get_mut(id)
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .checking = true;
+    assert_eq!(app.selection.queue_label(), "Queue 1 ready item · 1 track");
+}
+
+#[test]
+fn undo_returns_the_exact_edited_occurrence_among_repeated_links() {
+    let mut app = browser();
+    let url = "https://youtu.be/fixture0001";
+    let _ = app.update_selection(Action::Pasted(format!("{url} {url} {url}")));
+    let middle = app.selection.items[1].id.clone();
+    let mut album = crate::example::album();
+    album.source_url = app.selection.items[1].source.title().to_owned();
+    app.prepare_pick(middle.clone(), Ok(album));
+    let _ = app.update_selection(Action::Edit(middle.clone()));
+    let _ = app.update(Message::Toggle(0, false));
+    let (asset, file) = crate::example::cover().unwrap();
+    let _ = app.update(Message::CoverImported(Ok((asset, file.path().to_owned()))));
+    let _ = app.update_selection(Action::Open);
+    let _ = app.set_selection_folder(&middle, std::env::temp_dir());
+    let first = app.selection.items[0].id.clone();
+    app.prepare_pick(first.clone(), Ok(crate::example::album()));
+    let _ = app.update_selection(Action::Edit(first.clone()));
+    let _ = app.update_selection(Action::Open);
+    let before = serde_json::to_vec(&app.selection.items).unwrap();
+
+    let _ = app.update_selection(Action::Remove(middle.clone()));
+    assert_eq!(app.selection.items.len(), 2);
+    assert_eq!(app.selection.removed_title(), Some("Room to breathe"));
+    let _ = app.update_selection(Action::UndoRemoval);
+    assert_eq!(serde_json::to_vec(&app.selection.items).unwrap(), before);
+    assert_eq!(app.review.as_ref().unwrap().identity().session_id, first);
+    let restored = app.selection.prepared[&middle].as_ref().unwrap();
+    assert_eq!(restored.plan.tracks.len(), 4);
+    assert!(restored.plan.shared_artwork_asset.is_some());
+    assert!(app.selection.items[1].overridden());
+    assert!(app.selection.removed_title().is_none());
+}
+
+#[test]
+fn undo_rejoins_the_detached_editor_with_its_latest_changes_in_place() {
+    let mut app = browser();
+    app.selection.wide = true;
+    app.catalog_snapshot("catalog-album");
+    let _ = app.update_catalog(crate::app::CatalogAction::Review);
+    let _ = app.update_selection(Action::ToggleCurrent);
+    let old = app.selection.items[0].id.clone();
+    let _ = app.set_selection_folder(&old, std::env::temp_dir());
+    let _ = app.update_selection(Action::Pasted("https://youtu.be/fixture0001".into()));
+    let _ = app.update_selection(Action::ToggleCurrent);
+    assert!(!app.current_selected());
+    let _ = app.update(Message::Toggle(1, false));
+    let current = app.review.as_ref().unwrap().identity();
+    assert_ne!(current.session_id, old);
+    let _ = app.update_selection(Action::UndoRemoval);
+    assert!(app.current_selected());
+    assert_eq!(app.selection.items[0].id, current.session_id);
+    assert!(app.selection.items[0].overridden());
+    assert_eq!(app.selection.items[0].review().unwrap().selected.len(), 4);
+    assert_eq!(
+        app.selection.prepared[&current.session_id]
+            .as_ref()
+            .unwrap()
+            .identity,
+        current
+    );
+    let _ = app.update_selection(Action::UndoRemoval);
+    assert_eq!(app.selection.items.len(), 2);
+}
+
+#[test]
+fn undo_works_after_removing_the_last_item_or_closing_the_sidebar() {
+    for wide in [false, true] {
+        let mut app = browser();
+        app.selection.wide = wide;
+        pick(&mut app, "abcdefghijk");
+        let id = app.selection.items[0].id.clone();
+        let _ = app.update_selection(Action::Open);
+        if wide {
+            assert!(!app.selection.in_sidebar());
+            pick(&mut app, "abcdefghijk");
+        } else {
+            let _ = app.update_selection(Action::Remove(id.clone()));
+        }
+        assert!(app.selection.items.is_empty());
+        assert_eq!(app.panel, Panel::Workspace);
+        assert!(app.selection.removed_title().is_some());
+        let _ = app.update(Message::Selection(Action::UndoRemoval));
+        assert_eq!(app.selection.items[0].id, id);
+        assert!(app.selection.removed_title().is_none());
+    }
+}
+
+#[test]
+fn dismissal_readding_and_queue_admission_invalidate_undo() {
+    let mut app = browser();
+    app.selection.wide = true;
+    pick(&mut app, "abcdefghijk");
+    let remove = |app: &mut App| {
+        let id = app.selection.items[1].id.clone();
+        let _ = app.update_selection(Action::Remove(id));
+        assert!(app.selection.removed_title().is_some());
+    };
+    pick(&mut app, "bcdefghijkl");
+    remove(&mut app);
+    let _ = app.update_selection(Action::DismissRemoval);
+    let _ = app.update_selection(Action::UndoRemoval);
+    assert_eq!(app.selection.items.len(), 1);
+    pick(&mut app, "bcdefghijkl");
+    remove(&mut app);
+    pick(&mut app, "bcdefghijkl");
+    let _ = app.update_selection(Action::UndoRemoval);
+    assert_eq!(app.selection.items.len(), 2);
+    remove(&mut app);
+    let root = tempfile::tempdir().unwrap();
+    let desktop = offline_desktop(root.path());
+    let _ = app.selection_queued(desktop.queue_selection(app.ready_entries()));
+    assert!(app.selection.items.is_empty());
+    let _ = app.update_selection(Action::UndoRemoval);
+    assert!(app.selection.items.is_empty());
+}
+
+#[test]
+fn discarding_the_detached_review_cannot_restore_its_removed_pick() {
+    let mut app = browser();
+    app.selection.wide = true;
+    app.catalog_snapshot("catalog-album");
+    let _ = app.update_catalog(crate::app::CatalogAction::Review);
+    let _ = app.update_selection(Action::ToggleCurrent);
+    let _ = app.update_selection(Action::ToggleCurrent);
+    assert!(app.selection.removed_title().is_some());
+    app.example = false;
+    let _ = app.update(Message::Reset);
+    let _ = app.update(Message::ConfirmReset);
+    assert!(app.selection.removed_title().is_none());
+    let _ = app.update_selection(Action::UndoRemoval);
+    assert!(app.selection.items.is_empty());
+}

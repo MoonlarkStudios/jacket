@@ -67,9 +67,15 @@ tags, format or cover. Choose the folder on a row to change just that item's
 destination. Other albums keep their library matching. If you switch away from
 an edited one-off, **Add & continue** keeps those edits in your selection.
 
+Removed an item by mistake? Choose **Undo** to put it back in the same
+position with its edits, cover and destination. Undo stays available even
+after removing the last item. Use it before adding, removing or queueing
+another item or opening another review.
+
 - Queue from the detail page to send only that item to Downloads.
-- Choose **Queue all** to send the whole selection. When some items still
-  need a folder, lookup or retry, you can queue the ready items first.
+- The selection's queue button shows both items and tracks. **Queue 2 items ·
+  4 tracks** might send one song and three tracks from an album. When other
+  items need a folder, lookup or retry, the button counts only ready items.
 - Each accepted item leaves the selection. Unresolved items wait for you
   to queue them, even after their lookup finishes.
 
