@@ -1,8 +1,9 @@
+use super::catalog::Catalog;
 use super::persistence;
 use super::state::SuspendedReview;
 use super::{App, Message, Panel};
-use iced::Task;
-use jacket_core::Review;
+use iced::{widget::operation, Task};
+use jacket_core::{Review, SourceIntent};
 
 impl App {
     pub(super) fn change_review(
@@ -165,6 +166,63 @@ impl App {
         self.preview_cover = None;
         self.pending_plan = None;
         self.save_failed = false;
+    }
+
+    /// Restart at the Find music screen, asking first if edits would be lost.
+    pub(super) fn start_over(&mut self) -> Task<Message> {
+        if self.example {
+            self.example = false;
+            match self.example_previous.take() {
+                Some(previous) => self.restore_review(previous),
+                None => self.clear_review(),
+            }
+        }
+        if self.needs_standalone_save() {
+            self.downloads.dismiss();
+            self.panel = Panel::StartOver;
+            return Task::none();
+        }
+        self.go_home()
+    }
+
+    pub(super) fn discard_and_go_home(&mut self) -> Task<Message> {
+        let (Some(desktop), Some(review)) = (self.desktop.clone(), &self.review) else {
+            return self.go_home();
+        };
+        let identity = review.identity();
+        self.dialog_open = true;
+        persistence::background(
+            move || desktop.discard_review(&identity.session_id, identity.revision + 1),
+            Message::ReviewDiscarded,
+        )
+    }
+
+    /// Selected albums and queued downloads outlive the workflow being reset.
+    pub(super) fn go_home(&mut self) -> Task<Message> {
+        let save = if self.current_selected() {
+            self.save_picks()
+        } else {
+            Task::none()
+        };
+        self.selection.leave();
+        self.downloads.dismiss();
+        self.clear_review();
+        self.panel = Panel::Workspace;
+        self.intent = SourceIntent::Song;
+        self.error = None;
+        self.notice = None;
+        let mut media = std::mem::take(&mut self.catalog.media);
+        media.clear_release_artwork();
+        self.catalog = Catalog::new(true);
+        self.catalog.media = media;
+        Task::batch([
+            save,
+            operation::scroll_to(
+                super::CATALOG_SCROLL_ID,
+                iced::widget::scrollable::AbsoluteOffset { x: 0.0, y: 0.0 },
+            ),
+            operation::focus("album-search"),
+        ])
     }
 
     pub(super) fn finish_resumed_review(&mut self, success: bool) {
