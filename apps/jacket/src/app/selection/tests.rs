@@ -5,6 +5,8 @@ use audio_engine::{AudioFormat, OutputKind};
 use jacket_core::{MusicFolder, PathRule, Review};
 use jacket_desktop::Desktop;
 
+mod recovery;
+
 fn browser() -> App {
     let (mut app, _) = App::new();
     app.loading = false;
@@ -151,7 +153,7 @@ fn restore_reconciles_partial_queueing_without_changing_the_review() {
     let mut app = browser();
     pick(&mut app, "abcdefghijk");
     pick(&mut app, "bcdefghijkl");
-    save(&desktop, &app.selection.items).unwrap();
+    app.selection.snapshot().save(&desktop).unwrap();
     let previous = Review::new(crate::example::album(), AudioFormat::Mp3);
     desktop.save_review(previous.draft()).unwrap();
     let _ = app.update_selection(Action::Open);
@@ -168,10 +170,12 @@ fn restore_reconciles_partial_queueing_without_changing_the_review() {
     };
     let results = desktop.queue_selection(vec![job]).unwrap();
     assert!(results[0].result.is_ok());
-    let picks = restore(&desktop, &desktop.downloads().unwrap()).unwrap();
+    let picks = restore(&desktop, &desktop.downloads().unwrap())
+        .unwrap()
+        .items;
     assert_eq!(picks.len(), 1);
     assert_eq!(picks[0].id, second);
-    assert_eq!(restore(&desktop, &[]).unwrap().len(), 1);
+    assert_eq!(restore(&desktop, &[]).unwrap().items.len(), 1);
     assert_eq!(
         desktop.read_review().unwrap().unwrap().session_id,
         previous.identity().session_id
@@ -187,11 +191,16 @@ fn corrupt_selections_cannot_duplicate_an_existing_queue_identity() {
     let root = tempfile::tempdir().unwrap();
     let desktop = offline_desktop(root.path());
     let pick = Pick::new(Source::Link("https://youtu.be/fixture0001".into()));
-    save(&desktop, &[pick.clone(), pick]).unwrap();
-    assert!(restore(&desktop, &[]).is_err());
     let invalid = Pick::new(Source::Link("file:///tmp/song".into()));
-    save(&desktop, &[invalid]).unwrap();
-    assert!(restore(&desktop, &[]).is_err());
+    for picks in [vec![pick.clone(), pick], vec![invalid]] {
+        let selection = Selection {
+            items: picks.clone(),
+            ..Default::default()
+        };
+        assert!(selection.snapshot().save(&desktop).is_err());
+        persistence::write_preferences(&desktop, "selection.json", &picks).unwrap();
+        assert!(restore(&desktop, &[]).is_err());
+    }
 }
 
 #[test]
@@ -373,14 +382,16 @@ fn selection_restart_keeps_edits_and_folder_and_ignores_an_older_completion() {
     let _ = app.update(Message::Toggle(1, false));
     let _ = app.update_selection(Action::Open);
     let _ = app.set_selection_folder(&id, root.path().to_owned());
-    save(&desktop, &app.selection.items).unwrap();
+    app.selection.snapshot().save(&desktop).unwrap();
     assert!(desktop.read_review().unwrap().is_none());
     let queued = desktop.queue_selection(old).unwrap();
     assert!(queued[0].result.is_ok());
     let _ = app.selection_queued(Ok(queued));
     assert!(app.current_selected());
     let mut restarted = browser();
-    restarted.selection.items = restore(&desktop, &desktop.downloads().unwrap()).unwrap();
+    restarted
+        .selection
+        .install(restore(&desktop, &desktop.downloads().unwrap()));
     let _ = restarted.update_selection(Action::Open);
     assert_eq!(restarted.ready_entries()[0].plan.tracks.len(), 4);
     let _ = restarted.update_selection(Action::Edit(id));

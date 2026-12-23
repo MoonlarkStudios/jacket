@@ -38,7 +38,7 @@ pub(super) fn view(app: &App, compact: bool, width: f32) -> Element<'_, Message>
     let catalog = &app.catalog;
     let artist_page = catalog.artist();
     let has_more_releases = artist_page.is_some_and(|page| page.has_more_releases);
-    if artist_page.is_none() && catalog.query.trim() != catalog.searched {
+    if artist_page.is_none() && !catalog.has_search_response() {
         return space().into();
     }
 

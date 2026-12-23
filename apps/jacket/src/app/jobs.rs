@@ -119,9 +119,7 @@ impl App {
             self.raster_refresh_pending = false;
             tasks.push(self.display_scale_changed(self.display_scale));
         }
-        if self.catalog.visible && tasks.is_empty() {
-            tasks.push(self.tick_catalog_search(Instant::now()));
-        }
+        tasks.push(self.tick_catalog_search(Instant::now()));
         tasks.push(self.tick_catalog_media());
         tasks.push(self.sync_album_scan());
         if self.screenshot.is_some()

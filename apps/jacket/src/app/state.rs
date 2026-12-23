@@ -79,7 +79,7 @@ pub struct Boot {
     pub(super) draft: Option<jacket_core::ReviewDraft>,
     pub(super) recovery: Option<Recovery>,
     pub(super) downloads: Vec<Download>,
-    pub(super) picks: Vec<super::selection::Pick>,
+    pub(super) picks: Result<super::selection::Restored, String>,
     pub(super) appearance: Appearance,
     pub(super) appearance_valid: bool,
     pub(super) defaults: DownloadSettings,

@@ -144,6 +144,11 @@ impl Catalog {
         matches!(self.page, CatalogPage::Search)
     }
 
+    /// An empty response is cached. A discarded or cancelled one is absent.
+    pub fn has_search_response(&self) -> bool {
+        self.query.trim() == self.searched && self.results.contains_key(&self.filter)
+    }
+
     pub fn link_input(&self) -> bool {
         let Some(first) = self.query.split_whitespace().next() else {
             return false;
@@ -287,7 +292,11 @@ impl Catalog {
             self.search_due = None;
             return;
         };
-        self.search_due = (terms != self.searched
+        let in_flight = terms == self.searched
+            && matches!(self.pending, Some(CatalogPending::Search))
+            && !self.cancelling;
+        self.search_due = (!self.has_search_response()
+            && !in_flight
             && terms.chars().take(201).count() <= 200
             && terms
                 .chars()
@@ -557,10 +566,9 @@ impl App {
                 {
                     self.catalog.filter = filter;
                     self.catalog.error = None;
-                    if self.catalog.search_terms().is_some_and(|query| {
-                        query != self.catalog.searched
-                            || !self.catalog.results.contains_key(&filter)
-                    }) {
+                    self.catalog.search_due = None;
+                    if self.catalog.search_terms().is_some() && !self.catalog.has_search_response()
+                    {
                         return self.update_catalog(CatalogAction::Search);
                     }
                     return self.catalog_scroll(0.0);
@@ -1295,7 +1303,7 @@ mod tests {
     use super::{
         artist_credit_id, song_album_id, CatalogAction, CatalogPage, CatalogPending, SEARCH_DELAY,
     };
-    use crate::app::{App, Panel};
+    use crate::app::{App, Message, Panel};
     use jacket_desktop::catalog::SearchKind;
     use jacket_desktop::youtube_music::AlbumPage;
     use jacket_desktop::CatalogEvent;
@@ -1592,34 +1600,100 @@ esac
     }
 
     #[test]
-    fn debounce_submits_only_the_latest_query_and_clearing_discards_results() {
-        let root = tempfile::tempdir().unwrap();
+    fn search_timer_submits_the_latest_query_and_respects_clear_with_or_without_picks() {
+        for sidebar in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let (mut app, _) = App::new();
+            app.loading = false;
+            app.selection.wide = true;
+            app.catalog_snapshot(if sidebar {
+                "catalog-selection"
+            } else {
+                "catalog-results"
+            });
+            assert_eq!(app.selection.in_sidebar(), sidebar);
+            // Shadow any configured development helper with a non-executable fixture.
+            let resources = root.path().join("resources");
+            let bin = resources.join("catalog-tools/bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::write(bin.join("youtube-music"), []).unwrap();
+            app.desktop = Some(
+                jacket_desktop::Desktop::with_directories(
+                    root.path().join("data"),
+                    root.path().join("cache"),
+                    resources,
+                    root.path().join("home"),
+                )
+                .unwrap(),
+            );
+
+            let now = Instant::now();
+            app.catalog.edit_query("Daf".into(), now);
+            let last_key = now + Duration::from_millis(100);
+            app.catalog.edit_query("Daft Punk".into(), last_key);
+            assert_eq!(app.catalog.search_due, Some(last_key + SEARCH_DELAY));
+            assert_eq!(app.tick_catalog_search(now + SEARCH_DELAY).units(), 0);
+            assert_eq!(app.catalog.searched, "The Paper Trails");
+            app.catalog.search_due = Some(Instant::now());
+            let _ = app.update(Message::Tick);
+            assert_eq!(app.catalog.searched, "Daft Punk");
+            assert!(app.catalog.search_due.is_none());
+            assert!(matches!(app.catalog.pending, Some(CatalogPending::Search)));
+
+            let _ = app.update(Message::Catalog(CatalogAction::Query("Another".into())));
+            assert!(app.catalog.search_due.is_some());
+            let _ = app.update(Message::Catalog(CatalogAction::ClearSearch));
+            let _ = app.update(Message::Tick);
+            assert!(app.catalog.searched.is_empty());
+            assert!(app.catalog.hits().is_empty());
+            assert!(app.catalog.search_due.is_none());
+        }
+    }
+
+    #[test]
+    fn returning_to_a_query_retries_a_discarded_response_for_the_current_filter() {
         let (mut app, _) = App::new();
         app.loading = false;
         app.catalog_snapshot("catalog-results");
-        app.desktop = Some(
-            jacket_desktop::Desktop::with_directories(
-                root.path().join("data"),
-                root.path().join("cache"),
-                root.path().join("resources"),
-                root.path().join("home"),
-            )
-            .unwrap(),
-        );
-
-        let now = Instant::now();
-        app.catalog.edit_query("Daf".into(), now);
-        let last_key = now + Duration::from_millis(100);
-        app.catalog.edit_query("Daft Punk".into(), last_key);
-        assert_eq!(app.tick_catalog_search(now + SEARCH_DELAY).units(), 0);
-        assert_eq!(app.catalog.searched, "The Paper Trails");
-        assert!(app.tick_catalog_search(last_key + SEARCH_DELAY).units() > 0);
-        assert_eq!(app.catalog.searched, "Daft Punk");
-        assert_eq!(app.tick_catalog_search(last_key + SEARCH_DELAY).units(), 0);
-
-        app.catalog.edit_query("  ".into(), last_key);
-        assert!(app.catalog.searched.is_empty());
+        let hits = app.catalog.hits().to_vec();
+        let query = |app: &mut App, text: &str| {
+            let _ = app.update_catalog(CatalogAction::Query(text.into()));
+        };
+        query(&mut app, "Abba");
+        let _ = app.update_catalog(CatalogAction::Search);
+        app.catalog.pending = Some(CatalogPending::Search);
+        query(&mut app, "Abbax");
+        let _ = app.catalog_finished(Ok(CatalogEvent::Results { filter: None, hits }));
         assert!(app.catalog.hits().is_empty());
+        query(&mut app, "Abba");
+        assert!(!app.catalog.has_search_response());
+        assert!(app.catalog.search_due.is_some());
+
+        // Editing back while the same lookup is live does not restart it.
+        let _ = app.update_catalog(CatalogAction::Search);
+        app.catalog.pending = Some(CatalogPending::Search);
+        query(&mut app, "Abbax");
+        query(&mut app, "Abba");
+        assert!(app.catalog.search_due.is_none());
+        let _ = app.catalog_finished(Ok(CatalogEvent::Results {
+            filter: None,
+            hits: Vec::new(),
+        }));
+        // An empty response is still a completed search, for this filter only.
+        query(&mut app, "Abbax");
+        query(&mut app, "Abba");
+        assert!(app.catalog.has_search_response());
+        assert!(app.catalog.search_due.is_none());
+        let _ = app.update_catalog(CatalogAction::Filter(Some(SearchKind::Songs)));
+        app.catalog.pending = Some(CatalogPending::Search);
+        app.catalog.cancelling = true;
+        query(&mut app, "Abbax");
+        query(&mut app, "Abba");
+        assert!(!app.catalog.has_search_response());
+        assert!(app.catalog.search_due.is_some());
+        let _ = app.catalog_finished(Err("Cancelled".into()));
+        let _ = app.update_catalog(CatalogAction::Filter(None));
+        assert!(app.catalog.has_search_response());
         assert!(app.catalog.search_due.is_none());
     }
 
