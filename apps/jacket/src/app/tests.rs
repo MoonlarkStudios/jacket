@@ -197,6 +197,36 @@ fn compact_editor_reveals_the_active_track_then_restores_the_list_anchor() {
 }
 
 #[test]
+fn leaving_the_last_track_reveals_its_edit_control_in_the_resized_list() {
+    use crate::editor::{Action, Kind};
+
+    for exit in [Message::CapturedEscape, Message::Editor(Action::Apply)] {
+        let (_root, desktop) = desktop();
+        let mut app = app(desktop);
+        app.example = true;
+        let _ = app.update(Message::OpenEditor(Kind::Track(0)));
+        let _ = app.update(Message::TrackListSized(60.0));
+        for _ in 1..5 {
+            let _ = app.update(Message::Editor(Action::ApplyNext));
+        }
+        assert_eq!(
+            app.editor_return_focus(),
+            Some(crate::track_list::edit_id(4))
+        );
+        let returned = app.update(exit);
+        assert_eq!(app.panel, Panel::Workspace);
+        assert!(
+            returned.units() >= 3,
+            "restore scroll, focus Edit, then reveal it"
+        );
+        assert!(
+            app.update(Message::TrackListSized(156.0)).units() > 0,
+            "check visibility again once the review header and footer are back"
+        );
+    }
+}
+
+#[test]
 fn moving_to_a_position_rejects_invalid_input_and_can_be_undone() {
     let (_root, desktop) = desktop();
     let mut app = app(desktop);
@@ -848,6 +878,12 @@ fn preview_and_source_shortcuts_do_not_leave_other_modal_contexts() {
     ] {
         app.panel = panel;
         assert_eq!(app.update(Message::Preview).units(), 0);
+        assert_eq!(app.update(Message::CopyPreview).units(), 0);
+        assert_eq!(
+            app.update(Message::ScrollPanel(super::PanelScroll::Down))
+                .units(),
+            0
+        );
         assert_eq!(app.update(Message::Save).units(), 0);
         assert_eq!(app.panel, panel);
         assert!(app.preview.is_none());
@@ -862,6 +898,14 @@ fn preview_and_source_shortcuts_do_not_leave_other_modal_contexts() {
         app.panel,
         Panel::Preview,
         "export options may open their file preview"
+    );
+    assert!(app.update(Message::CopyPreview).units() > 0);
+    app.dialog_open = true;
+    assert_eq!(app.update(Message::CopyPreview).units(), 0);
+    assert_eq!(
+        app.update(Message::ScrollPanel(super::PanelScroll::Down))
+            .units(),
+        0
     );
 }
 

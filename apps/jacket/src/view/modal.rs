@@ -18,6 +18,15 @@ pub(super) fn view(app: &App, compact: bool, height: f32) -> Element<'_, Message
         row![
             text(title).size(20).font(style::semibold()),
             space::horizontal(),
+            (app.panel == Panel::Preview).then(|| {
+                components::action(
+                    p,
+                    "copy-preview",
+                    "Copy preview",
+                    (!app.dialog_open).then_some(Message::CopyPreview),
+                    components::Emphasis::Quiet,
+                )
+            }),
             tooltip(
                 focus_button::wrap(
                     "close-panel",
@@ -49,7 +58,7 @@ pub(super) fn view(app: &App, compact: bool, height: f32) -> Element<'_, Message
             right: 14.0,
             ..iced::Padding::from(4)
         }))
-        .id("panel-body")
+        .id(crate::app::PANEL_SCROLL_ID)
         .width(Length::Fill)
         .style(p.scrollbar())
         .direction(crate::style::scroll_direction())
@@ -105,7 +114,13 @@ fn panel_content(app: &App, compact: bool) -> (&'static str, Element<'_, Message
         Panel::Selection => ("Selection", super::selection::review(app)),
         Panel::Location => ("For this download", destination::location(app)),
         Panel::Options => ("Export options", options::view(app)),
-        Panel::Preview => ("Preview export", preview::view(app, compact)),
+        Panel::Preview => (
+            "Preview export",
+            container(preview::view(app, compact))
+                .id(preview::CONTENT_ID)
+                .width(Length::Fill)
+                .into(),
+        ),
         Panel::Cover => ("Edit cover", super::cover_controls::view(app)),
         Panel::Editor => {
             let (Some(editor), Some(review)) = (&app.editor, &app.review) else {

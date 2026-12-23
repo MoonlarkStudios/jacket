@@ -168,6 +168,16 @@ wide windows and below it in narrow ones. A single song has its own view for
 tags and artwork. Choose **Options…** to set the output type, format, and name,
 then **Preview files** to check artwork, tags, and filenames before saving.
 
+In **Preview export** and **Source notes**, scroll with Up, Down, Page Up or
+Page Down. Home and End jump to either end, as do Ctrl/Cmd+Up and Ctrl/Cmd+Down.
+In the preview, choose **Copy preview** or press Ctrl/Cmd+C to read the summary
+in a text editor. The copy includes up to 200 audio filenames, 16 additional
+files and the warnings shown in the preview. Tab reaches the retry buttons
+if the cover or folder check fails. Press Enter or Space to try again.
+
+When you leave a track editor with Escape or **Apply**, focus returns to that
+track’s **Edit** button, including after **Apply & next**.
+
 Open **Settings → Appearance** to preview eight themes. Click a card or press
 **1–8** to switch. Jacket Dark and Jacket Light keep their copper accents.
 Catppuccin Mocha, Catppuccin Latte, Evergreen, Ember, Parchment and Tokyo Night

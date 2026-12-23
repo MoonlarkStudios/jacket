@@ -126,6 +126,8 @@ pub enum Message {
     OpenPanel(Panel),
     ClosePanel,
     Preview,
+    ScrollPanel(super::PanelScroll),
+    CopyPreview,
     Save,
     SaveAs,
     AlbumScanned(u64, Result<audio_engine::AlbumPreview, String>),

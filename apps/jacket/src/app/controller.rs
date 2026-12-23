@@ -382,6 +382,10 @@ impl App {
                             return self.restore_scroll();
                         }
                     }
+                } else if self.panel == Panel::Workspace {
+                    // The track list is measured again once the editor has gone.
+                    // Account for the restored header and footer before revealing focus.
+                    return super::focus::reveal();
                 }
             }
             Message::Toggle(index, selected) if !self.busy() => {
@@ -462,7 +466,7 @@ impl App {
                             self.editor = None;
                             let saved = self.autosave();
                             return match focus {
-                                Some(id) => saved.chain(iced::widget::operation::focus(id)),
+                                Some(id) => saved.chain(super::focus::focus_and_reveal(id)),
                                 None => saved,
                             };
                         }
@@ -641,10 +645,18 @@ impl App {
                 }
                 self.panel = Panel::Workspace;
                 self.pending_plan = None;
-                return Task::batch([
-                    self.restore_discovery_scroll(),
-                    focus.map_or_else(Task::none, iced::widget::operation::focus),
-                ]);
+                return self
+                    .restore_discovery_scroll()
+                    .chain(focus.map_or_else(Task::none, super::focus::focus_and_reveal));
+            }
+            Message::ScrollPanel(scroll)
+                if !self.dialog_open
+                    && matches!(self.panel, Panel::Preview | Panel::SourceNotes) =>
+            {
+                return iced::advanced::widget::operate(scroll).discard();
+            }
+            Message::CopyPreview if !self.dialog_open && self.panel == Panel::Preview => {
+                return view::copy_preview();
             }
             Message::Save
                 if !self.busy() && (self.panel == Panel::Editor || self.panel.inline_editor()) =>
