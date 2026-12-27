@@ -7,7 +7,12 @@ on:
   pull_request:
     paths:
       - '.github/workflows/linux-installers.yml'
+      - '.github/workflows/sign-release.yml'
       - 'apps/jacket/packaging/linux/**'
+      - 'apps/jacket/packaging/moonlark-release.asc'
+      - 'scripts/sign-release.sh'
+      - 'scripts/release_signing.py'
+      - 'scripts/test_release_signing.py'
       - 'scripts/*linux*'
       - 'scripts/native_installers.py'
       - 'scripts/native_package.py'
@@ -119,42 +124,11 @@ jobs:
     name: Sign packages from a release tag
     if: github.ref_type == 'tag'
     needs: [quality, build]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    environment: rpm-signing
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: jacket-linux-candidate-${{ github.sha }}
-          path: target/linux-installers/assets
-      - name: Verify candidate before signing
-        run: python3 -B scripts/native_installers.py verify --tag "$GITHUB_REF_NAME" --commit "$(git rev-parse HEAD)"
-      - name: Prepare Fedora signing tools before accessing the key
-        run: |
-          docker build -t jacket-rpm-signer - <<EOF
-          FROM $RPM_IMAGE
-          RUN dnf install -y --setopt=install_weak_deps=False rpm-sign gnupg2
-          EOF
-      - name: Sign and verify the RPM with Jacket's key
-        env:
-          JACKET_RPM_PRIVATE_KEY: ${{ secrets.JACKET_RPM_PRIVATE_KEY }}
-          JACKET_RPM_FINGERPRINT: ${{ vars.JACKET_RPM_FINGERPRINT }}
-        run: |
-          docker run --rm --network none -e JACKET_RPM_PRIVATE_KEY -e JACKET_RPM_FINGERPRINT \
-            -v "$PWD/scripts:/workspace:ro" -v "$PWD/target/linux-installers/assets:/packages" \
-            jacket-rpm-signer bash /workspace/sign-jacket-rpm.sh /packages
-      - name: Generate the final release checksums
-        run: python3 -B scripts/native_installers.py seal --tag "$GITHUB_REF_NAME" --commit "$(git rev-parse HEAD)" --signed
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: jacket-linux-signed-${{ github.sha }}
-          path: target/linux-installers/assets/
-          if-no-files-found: error
-          retention-days: 30
-          compression-level: 0
+    uses: ./.github/workflows/sign-release.yml
+    with:
+      kind: installers
+      candidate: jacket-linux-candidate-${{ github.sha }}
+      signed: jacket-linux-signed-${{ github.sha }}
 
   install:
     name: Install and export (${{ matrix.target }})
@@ -250,8 +224,7 @@ jobs:
             printf '\n## Install on x86-64 Linux\n\n'
             printf 'Use the Flatpak bundle on a Flatpak-enabled desktop, the DEB on Ubuntu or Debian, or the RPM on Fedora. See the installation guide for commands, signature verification, and the tested distributions.\n\n'
             printf '[Linux installation guide](https://github.com/%s/blob/%s/docs/linux-preview.md)\n\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA"
-            gpg --batch --with-colons --show-keys target/linux-installers/assets/jacket-rpm-signing-key.asc |
-              awk -F: '$1 == "fpr" && !seen++ {print "Jacket RPM signing key fingerprint `" $10 "`."}'
+            python3 -B scripts/release_signing.py
           } > "$notes"
           flags=()
           if [[ $version == *-* ]]; then flags+=(--prerelease --latest=false); fi

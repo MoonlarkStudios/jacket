@@ -94,3 +94,20 @@ jobs:
             target/native-candidates/SHA256SUMS
           if-no-files-found: error
           retention-days: 14
+
+  sign:
+    name: Sign portable ${{ matrix.platform }} archive
+    if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
+    needs: [validate, package]
+    strategy:
+      matrix:
+        include:
+          - platform: macos
+            os: macos-26
+          - platform: linux
+            os: ubuntu-24.04
+    uses: ./.github/workflows/sign-release.yml
+    with:
+      kind: ${{ matrix.platform }}
+      candidate: jacket-native-${{ matrix.os }}-${{ github.sha }}
+      signed: jacket-native-signed-${{ matrix.os }}-${{ github.sha }}

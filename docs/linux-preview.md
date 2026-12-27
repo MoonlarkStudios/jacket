@@ -2,13 +2,45 @@
 
 ## Install Jacket
 
-Download the x86-64 package for your distribution and `SHA256SUMS` from
-[GitHub Releases](https://github.com/MoonlarkStudios/jacket/releases). The
-release notes list the desktop versions we tested. Keep one Jacket package in
-the download directory when using the commands below.
+For published releases up to and including
+[beta.5](https://github.com/MoonlarkStudios/jacket/blob/v0.1.0-beta.5/docs/linux-preview.md),
+follow the instructions at that release's tag. Those RPMs use the original Jacket key.
+
+For a Moonlark-signed release, download one x86-64 package, `moonlark-release.asc`,
+`SHA256SUMS` and `SHA256SUMS.asc` from the same
+[GitHub release](https://github.com/MoonlarkStudios/jacket/releases).
+Use an empty directory. Inspect the key with GnuPG before importing it.
+
+```sh
+gpg --show-keys --with-subkey-fingerprint moonlark-release.asc
+```
+
+Confirm the Moonlark primary fingerprint through a separate trusted channel.
+
+- Moonlark Studios Release Signing primary key
+  `D39D 4CD3 8114 2661 D766  A868 A961 1E12 AD2F C6C2`
+- Jacket signing subkey
+  `5647 F0FD D471 AF02 EE89  A87F B11D ECE4 370B 64D7`
+
+```sh
+gpg --import moonlark-release.asc
+gpg --verify SHA256SUMS.asc SHA256SUMS
+```
+
+Require a good signature from the Jacket subkey above. Then run the checksum
+check and confirm that your chosen package is listed with an `OK` result.
+Stop if a fingerprint, signature or checksum fails.
 
 ```sh
 sha256sum --ignore-missing -c SHA256SUMS
+```
+
+The DEB and Flatpak each have a separate signature as well. Download the
+matching `.asc` and run the appropriate command to verify the package directly.
+
+```sh
+gpg --verify ./jacket_*.deb.asc ./jacket_*.deb
+gpg --verify ./jacket-*.flatpak.asc ./jacket-*.flatpak
 ```
 
 On an x86-64 desktop with Flatpak, download the `.flatpak` bundle. Open it in
@@ -33,14 +65,12 @@ On Ubuntu or Debian, use the DEB.
 sudo apt install ./jacket_*.deb
 ```
 
-On Fedora Workstation, also download `jacket-rpm-signing-key.asc`. Compare the
-fingerprint with the release notes before importing the key.
+On Fedora Workstation, import the verified key and check the embedded RPM signature.
 
 ```sh
-gpg --show-keys --fingerprint jacket-rpm-signing-key.asc
-sudo rpmkeys --import jacket-rpm-signing-key.asc
-rpmkeys --checksig ./jacket-*.rpm
-sudo dnf install --setopt=localpkg_gpgcheck=1 ./jacket-*.rpm
+sudo rpmkeys --import moonlark-release.asc &&
+  rpmkeys --checksig ./jacket-*.rpm &&
+  sudo dnf install --setopt=localpkg_gpgcheck=1 ./jacket-*.rpm
 ```
 
 Open Jacket from the app menu. The installer provides FFmpeg, ffprobe, Node,

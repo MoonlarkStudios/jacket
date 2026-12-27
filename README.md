@@ -219,7 +219,8 @@ content. It is not affiliated with YouTube or Google.
 
 Download the x86-64 Flatpak bundle, the DEB for Ubuntu or Debian, or the RPM
 for Fedora Workstation.
-The release notes list tested desktop versions and the RPM signing fingerprint.
+The release notes list tested desktop versions and the signing fingerprints.
+Use the instructions for your release tag to verify the download.
 See the [Linux installation guide](docs/linux-preview.md).
 
 ## Build and verify

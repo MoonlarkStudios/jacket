@@ -11,11 +11,13 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import tomllib
 from xml.etree import ElementTree
 
+import release_signing as signing
 from native_package import (LINUX_DESKTOP_ID, ROOT, copy_catalog_runtime, copy_notices, digest,
                             verify_catalog_runtime,
                             verify_dependencies, verify_linux_sources, verify_runtime,
@@ -233,18 +235,52 @@ def build_flatpak(output, version):
         bundle.replace(output / 'assets' / bundle.name)
 
 
-def verify_assets(directory, version, commit=None, signed=False, *, seal=False):
-    expected = {*package_names(version), f'jacket-{version}-source.tar.gz', RUNTIME_SOURCES,
-                CRATE_SOURCES, 'runtime-build-info.json', 'build.json'}
+def release_files(version, portable=None):
+    if portable:
+        archive = f'jacket-{version}-native-{portable}.tar.gz'
+        # Preserve the candidate manifest order used by native_package.build_candidate.
+        names = [f'jacket-{version}-native-source.tar.gz', archive, CRATE_SOURCES]
+        if portable == 'linux':
+            names.append(RUNTIME_SOURCES)
+        return names, (archive,)
+    packages = package_names(version)
+    names = sorted([*packages, f'jacket-{version}-source.tar.gz', RUNTIME_SOURCES,
+                    CRATE_SOURCES, 'runtime-build-info.json', 'build.json'])
+    return names, packages
+
+
+def verify_assets(directory, version, commit=None, signed=False, *, seal=False, portable=None,
+                  check_rpm=False):
+    if seal and (signed or portable):
+        raise ValueError('Only unsigned Linux installer candidates can be sealed')
+    names, packages = release_files(version, portable)
+    expected = set(names)
     if signed:
-        expected.add('jacket-rpm-signing-key.asc')
-    checksums = directory / 'SHA256SUMS'
+        names = sorted(signing.signed_files(names, packages))
+        expected = {*names, 'SHA256SUMS.asc'}
+    if not seal:
+        expected.add('SHA256SUMS')
     actual = {path.name for path in directory.iterdir()}
-    if actual - {'SHA256SUMS'} != expected:
-        raise ValueError(f'Asset set mismatch: {sorted((actual - {"SHA256SUMS"}) ^ expected)}')
+    if seal:
+        actual.discard('SHA256SUMS')
+    if actual != expected:
+        raise ValueError(f'Asset set mismatch: {sorted(actual ^ expected)}')
     if any(path.is_symlink() or not path.is_file() or path.stat().st_size == 0
            for path in directory.iterdir()):
         raise ValueError('Release assets must be non-empty regular files')
+    if not portable:
+        verify_build(directory, version, commit)
+    checksums = directory / 'SHA256SUMS'
+    manifest = signing.manifest(directory, names)
+    if seal:
+        checksums.write_bytes(manifest)
+    elif checksums.read_bytes() != manifest:
+        raise ValueError('Release asset checksums do not match')
+    if signed:
+        signing.verify(directory, packages, check_rpm)
+
+
+def verify_build(directory, version, commit):
     build = json.loads((directory / 'build.json').read_text())
     if (build['version'] != version or build['target'] != 'x86_64-unknown-linux-gnu'
             or build['commit'] != commit):
@@ -260,21 +296,22 @@ def verify_assets(directory, version, commit=None, signed=False, *, seal=False):
                 lock_checksum = file_digest(lock, 'sha256').hexdigest()
             if lock_checksum != build['cargoLockSha256']:
                 raise ValueError('Application source archive contains a different Cargo.lock')
-    manifest = ''.join(f'{digest(directory / name)}  {name}\n' for name in sorted(expected))
-    if seal:
-        checksums.write_text(manifest)
-    elif checksums.read_text() != manifest:
-        raise ValueError('Release asset checksums do not match')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=('version', 'notes', 'stage', 'deb', 'rpm', 'flatpak', 'seal', 'verify'))
+    parser.add_argument('command', choices=('version', 'notes', 'stage', 'deb', 'rpm', 'flatpak', 'seal', 'sign', 'verify'))
     parser.add_argument('--output', type=Path, default=OUTPUT)
     parser.add_argument('--tag')
     parser.add_argument('--commit')
     parser.add_argument('--signed', action='store_true')
+    parser.add_argument('--portable', choices=('macos', 'linux'))
+    parser.add_argument('--check-rpm', action='store_true', help='Also enforce the embedded RPM signature in Fedora')
     options = parser.parse_args()
+    if options.command == 'sign' and (not options.tag or not options.commit or options.signed):
+        parser.error('sign requires the release tag, commit and an unsigned candidate')
+    if options.check_rpm and (options.command != 'verify' or not options.signed or options.portable):
+        parser.error('--check-rpm requires signed Linux installer verification')
     try:
         if options.command == 'verify' and options.tag:
             if not options.tag.startswith('v'):
@@ -296,8 +333,13 @@ def main():
         elif options.command == 'flatpak':
             build_flatpak(options.output, version)
         else:
-            verify_assets(options.output / 'assets', version, options.commit,
-                          options.signed, seal=options.command == 'seal')
+            directory = options.output / 'assets'
+            verify_assets(directory, version, options.commit, options.signed,
+                          seal=options.command == 'seal', portable=options.portable,
+                          check_rpm=options.check_rpm)
+            if options.command == 'sign':
+                names, packages = release_files(version, options.portable)
+                signing.sign(directory, names, packages, sys.stdin.buffer)
     except (OSError, ValueError, KeyError, tarfile.TarError, subprocess.SubprocessError) as error:
         parser.exit(1, f'Linux installers: {error}\n')
 

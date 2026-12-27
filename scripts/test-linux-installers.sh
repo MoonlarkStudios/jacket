@@ -21,9 +21,9 @@ else
   candidates=(/packages/*.rpm)
   dnf install -y --setopt=install_weak_deps=False python3 python3-rpm xorg-x11-server-Xvfb xorg-x11-xauth xdotool xclip wmctrl dbus-daemon openbox desktop-file-utils appstream ImageMagick shadow-utils rpm-sign util-linux
   local_gpg_check=0
-  if [[ -f /packages/jacket-rpm-signing-key.asc ]]; then
-    rpmkeys --import /packages/jacket-rpm-signing-key.asc
-    rpmkeys --checksig "${candidates[0]}"
+  if [[ -f /packages/moonlark-release.asc ]]; then
+    rpmkeys --import /packages/moonlark-release.asc
+    rpmkeys --define '_pkgverify_level all' --checksig "${candidates[0]}"
     local_gpg_check=1
   fi
   install_candidate() { dnf install -y --setopt=install_weak_deps=False --setopt="localpkg_gpgcheck=$local_gpg_check" "$1"; }

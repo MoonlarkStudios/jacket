@@ -392,13 +392,28 @@ class CandidatePackaging(unittest.TestCase):
 
 class LinuxReleaseAssets(unittest.TestCase):
     def test_release_workflows_use_complete_action_revisions(self):
-        for name in ('linux-installers.yml', 'verify-linux-release.yml'):
+        for name in ('linux-installers.yml', 'verify-linux-release.yml', 'sign-release.yml', 'releases.yml'):
             workflow = (ROOT / '.github/workflows' / name).read_text()
             actions = re.findall(r'^\s*(?:- )?uses:\s+([^\s@]+)@(\S+)', workflow, re.MULTILINE)
             self.assertTrue(actions, name)
             for action, revision in actions:
                 with self.subTest(workflow=name, action=action):
                     self.assertRegex(revision, r'^[0-9a-f]{40}$')
+
+    def test_signed_inventory_requires_the_manifest_signature_and_pinned_key(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            version = '0.2.0-rc.1'
+            names, packages = installers.release_files(version, 'macos')
+            expected = installers.signing.signed_files(names, packages)
+            for name in expected:
+                (output / name).write_text('fixture')
+            (output / 'SHA256SUMS').write_bytes(installers.signing.manifest(output, sorted(expected)))
+            with self.assertRaisesRegex(ValueError, 'Asset set'):
+                installers.verify_assets(output, version, signed=True, portable='macos')
+            (output / 'SHA256SUMS.asc').write_text('fixture')
+            with self.assertRaisesRegex(ValueError, 'pinned Moonlark'):
+                installers.verify_assets(output, version, signed=True, portable='macos')
 
     def test_package_versions_preserve_prerelease_ordering_conventions(self):
         self.assertEqual(installers.package_versions('0.2.0-rc.1'), ('0.2.0~rc.1-1', '0.2.0', '0.rc.1'))
