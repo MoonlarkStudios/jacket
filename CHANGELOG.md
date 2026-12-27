@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.0-beta.5](https://github.com/MoonlarkStudios/jacket/compare/v0.1.0-beta.4...v0.1.0-beta.5)
+
+- Collect songs and albums as you browse, or paste several links at once. Jacket keeps your selection and edits across restarts. Undo a removal to restore the item in its original position.
+- Queue downloads and keep browsing. Open **Downloads** to follow progress, find saved files, retry with a different folder, or clear unfinished jobs from storage.
+- Choose a destination for one download without changing your library settings. Resume interrupted album saves while preserving existing recordings.
+- Choose from eight themes, navigate export previews with the keyboard, and return to **Find music** from the Jacket logo. Jacket remembers your window size and fits it to the available desktop.
+- Install Jacket as an x86-64 Flatpak alongside the existing DEB and RPM options. The Flatpak uses a separate profile and can save to Music and Downloads.
+
+Automated installer tests cover Ubuntu 24.04 and 26.04, Debian 13, and Fedora 44 and 45.
+
 ## [0.1.0-beta.4]
 
 - Native Jacket for Linux, with a refreshed icon and x86-64 DEB and RPM installers.

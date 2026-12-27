@@ -6,6 +6,7 @@ import json
 import platform
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import tarfile
 import tempfile
@@ -390,6 +391,15 @@ class CandidatePackaging(unittest.TestCase):
 
 
 class LinuxReleaseAssets(unittest.TestCase):
+    def test_release_workflows_use_complete_action_revisions(self):
+        for name in ('linux-installers.yml', 'verify-linux-release.yml'):
+            workflow = (ROOT / '.github/workflows' / name).read_text()
+            actions = re.findall(r'^\s*(?:- )?uses:\s+([^\s@]+)@(\S+)', workflow, re.MULTILINE)
+            self.assertTrue(actions, name)
+            for action, revision in actions:
+                with self.subTest(workflow=name, action=action):
+                    self.assertRegex(revision, r'^[0-9a-f]{40}$')
+
     def test_package_versions_preserve_prerelease_ordering_conventions(self):
         self.assertEqual(installers.package_versions('0.2.0-rc.1'), ('0.2.0~rc.1-1', '0.2.0', '0.rc.1'))
         self.assertEqual(installers.package_names('0.2.0-rc.1'),
