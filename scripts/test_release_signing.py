@@ -96,7 +96,7 @@ echo fixture > %{buildroot}/usr/share/jacket/test
             installers.verify_assets(self.folder, self.version, 'candidate', signed=True)
 
     def test_portable_archives_and_tampering(self):
-        for platform in ('macos', 'linux'):
+        for platform in ('macos', 'macos-zip', 'linux'):
             with self.subTest(platform=platform):
                 folder = self.folder / platform
                 folder.mkdir()

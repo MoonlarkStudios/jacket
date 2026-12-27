@@ -237,7 +237,8 @@ def build_flatpak(output, version):
 
 def release_files(version, portable=None):
     if portable:
-        archive = f'jacket-{version}-native-{portable}.tar.gz'
+        archive = (f'jacket-{version}-native-macos.zip' if portable == 'macos-zip'
+                   else f'jacket-{version}-native-{portable}.tar.gz')
         # Preserve the candidate manifest order used by native_package.build_candidate.
         names = [f'jacket-{version}-native-source.tar.gz', archive, CRATE_SOURCES]
         if portable == 'linux':
@@ -305,7 +306,7 @@ def main():
     parser.add_argument('--tag')
     parser.add_argument('--commit')
     parser.add_argument('--signed', action='store_true')
-    parser.add_argument('--portable', choices=('macos', 'linux'))
+    parser.add_argument('--portable', choices=('macos', 'macos-zip', 'linux'))
     parser.add_argument('--check-rpm', action='store_true', help='Also enforce the embedded RPM signature in Fedora')
     options = parser.parse_args()
     if options.command == 'sign' and (not options.tag or not options.commit or options.signed):

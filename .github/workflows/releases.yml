@@ -4,6 +4,11 @@ name: Build native candidates
 
 on:
   workflow_dispatch:
+    inputs:
+      notarize:
+        description: Sign with Developer ID and submit to Apple (requires configured credentials)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,6 +42,11 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
+      - name: Require a release tag for explicit notarization
+        if: inputs.notarize && !startsWith(github.ref, 'refs/tags/v')
+        run: |
+          echo "Select a matching release tag for Apple notarization." >&2
+          exit 1
       - name: Install Linux build prerequisites
         if: runner.os == 'Linux'
         run: |
@@ -95,19 +105,80 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  sign:
-    name: Sign portable ${{ matrix.platform }} archive
+  notarize:
+    name: Developer ID signing and Apple notarization
+    needs: [validate, package]
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'MoonlarkStudios/jacket' &&
+      github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') &&
+      (inputs.notarize || vars.MACOS_NOTARIZE == 'true')
+    environment: macos-signing
+    permissions:
+      contents: read
+      actions: read
+    runs-on: macos-26
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require the exact tagged release commit on the default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: git merge-base --is-ancestor HEAD "refs/remotes/origin/$DEFAULT_BRANCH"
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: "2026.9.12"
+          cache: false
+      - name: Locate the pinned Python interpreter
+        run: |
+          mise exec -- python -B scripts/native_installers.py version --tag "$GITHUB_REF_NAME"
+          echo "RELEASE_PYTHON=$(mise which python)" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: jacket-native-macos-26-${{ github.sha }}
+          path: target/apple-input
+          digest-mismatch: error
+      - name: Sign, notarize, staple and verify the extracted ZIP
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
+          APPLE_API_KEY_ID: ${{ vars.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ vars.APPLE_API_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          "$RELEASE_PYTHON" -I -B scripts/macos_release.py --mode developer-id \
+            --input target/apple-input --output target/apple-verified
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jacket-native-notarized-macos-26-${{ github.sha }}
+          path: target/apple-verified/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  sign-linux:
+    name: Sign portable Linux archive
     if: github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v')
     needs: [validate, package]
-    strategy:
-      matrix:
-        include:
-          - platform: macos
-            os: macos-26
-          - platform: linux
-            os: ubuntu-24.04
     uses: ./.github/workflows/sign-release.yml
     with:
-      kind: ${{ matrix.platform }}
-      candidate: jacket-native-${{ matrix.os }}-${{ github.sha }}
-      signed: jacket-native-signed-${{ matrix.os }}-${{ github.sha }}
+      kind: linux
+      candidate: jacket-native-ubuntu-24.04-${{ github.sha }}
+      signed: jacket-native-signed-ubuntu-24.04-${{ github.sha }}
+
+  sign-macos:
+    name: Sign portable macOS archive
+    needs: [validate, package, notarize]
+    if: >-
+      !cancelled() && needs.validate.result == 'success' && needs.package.result == 'success' &&
+      github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') &&
+      (needs.notarize.result == 'success' ||
+       (needs.notarize.result == 'skipped' && !inputs.notarize && vars.MACOS_NOTARIZE != 'true'))
+    uses: ./.github/workflows/sign-release.yml
+    with:
+      kind: ${{ needs.notarize.result == 'success' && 'macos-zip' || 'macos' }}
+      candidate: jacket-native-${{ needs.notarize.result == 'success' && 'notarized-macos-26' || 'macos-26' }}-${{ github.sha }}
+      signed: jacket-native-signed-macos-26-${{ github.sha }}

@@ -95,6 +95,7 @@ depends = ["check:ci"]
 description = "Verify native packaging, dependency boundaries and tool checks"
 run = [
   "python scripts/native_tests.py",
+  "python scripts/test_macos_signing.py",
   "python scripts/native_installers.py version",
   "shellcheck scripts/sign-release.sh scripts/test-flatpak.sh scripts/test-linux-installers.sh",
   "python scripts/sync-branding.py --check",
@@ -202,3 +203,11 @@ run = "python scripts/native_licenses.py"
 [tasks."check:licenses"]
 description = "Verify every resolved native dependency has an unchanged notice"
 run = "python scripts/native_licenses.py --check"
+
+[tasks."macos:rehearse"]
+description = "Rehearse Apple Silicon distribution with ad hoc signatures and no Apple credentials"
+run = "python -I -B scripts/macos_release.py --mode adhoc --input target/native-candidates --output target/macos-distribution/rehearsal"
+
+[tasks."macos:notarize"]
+description = "Sign the tested candidate with Developer ID, notarize with Apple and verify the ZIP"
+run = "python -I -B scripts/macos_release.py --mode developer-id --input target/native-candidates --output target/macos-distribution/notarized"

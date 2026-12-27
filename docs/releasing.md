@@ -83,6 +83,8 @@ the platform runtimes, checks package hashes and uploads the candidate archives
 for review. A run on a matching `v*` release tag also produces
 `jacket-native-signed-<runner>-<commit>` artifacts. Each contains a
 detached archive signature, signed checksums and the public key.
+With [Apple signing](macos-signing.md) enabled, the macOS archive is a ZIP
+containing the stapled app. Other candidates remain tar archives.
 Branch builds remain unsigned by OpenPGP. Use the
 [verification instructions](linux-preview.md#install-jacket) to confirm the
 key and manifest. Run `shasum -a 256 -c SHA256SUMS` on macOS or
@@ -101,9 +103,8 @@ of Apple Developer ID signing and notarization.
 - [ ] Review the bundled binary dependencies and notices. Include the exact
   corresponding source for distributed GPL/LGPL components, including applicable
   macOS runtime components. See the [third-party notices](../THIRD_PARTY_NOTICES.md).
-- [ ] For public macOS distribution, apply Developer ID signing to the release
-  bundle and its helpers with the required entitlements. Notarize, staple and
-  verify the signed artifact on a clean Mac.
+- [ ] For public macOS distribution, request notarization and verify the
+  final ZIP on a clean Mac. Test the bundled tools after extraction.
 - [ ] Verify final release archive checksums after any signing or repackaging
   and publish the matching notices and source archives with the binaries.
 

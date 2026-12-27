@@ -23,14 +23,17 @@ and runs offline smoke checks before packaging. The candidate contains those
 tools under `Jacket.app/Contents/Resources/audio-tools/`, including Python and
 Node. Its manifest records versions, installed source paths and file hashes.
 
-For the signed archive from a tagged **Build native candidates** run, follow the
-[portable verification steps](releasing.md#portable-candidates) and verify the
-archive signature with GnuPG before extraction.
+The initial candidate is ad hoc signed. Follow the [Apple distribution
+guide](macos-signing.md) to rehearse or notarize a copy. On a release tag,
+use the [portable verification instructions](releasing.md#portable-candidates)
+to confirm the public key and signed checksums. For the notarized ZIP, run
+
+```sh
+gpg --verify jacket-*-native-macos.zip.asc jacket-*-native-macos.zip
+```
+
+For an internal OpenPGP-signed tar archive, use the following command instead.
 
 ```sh
 gpg --verify jacket-*-native-macos.tar.gz.asc jacket-*-native-macos.tar.gz
 ```
-
-The app itself uses ad-hoc signing for local testing. See the
-[release checklist](releasing.md) for distribution signing, notarization,
-corresponding source and clean-machine acceptance.

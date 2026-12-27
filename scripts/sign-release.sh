@@ -24,9 +24,9 @@ fi
 assets="$PWD/target/linux-installers/assets"
 [[ -d $assets ]]
 args=(--output /release --tag "${2:?Expected tag}" --commit "${3:?Expected commit}")
-case "${4:?Expected installers, linux or macos}" in
+case "${4:?Expected installers, linux, macos or macos-zip}" in
   installers) if [[ $mode == verify ]]; then args+=(--check-rpm); fi ;;
-  linux|macos) args+=(--portable "$4") ;;
+  linux|macos|macos-zip) args+=(--portable "$4") ;;
   *) exit 2 ;;
 esac
 tool=(jacket-release-signer python3 -B /source/scripts/native_installers.py)
