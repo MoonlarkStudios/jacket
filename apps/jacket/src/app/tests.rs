@@ -2121,14 +2121,56 @@ fn downloads_dropdown_and_page_preserve_the_current_album_review() {
 fn home_clears_an_untouched_review_and_search_and_lands_on_find_music() {
     let (_root, desktop) = desktop();
     let mut app = app(desktop);
-    app.review = None;
     app.catalog_snapshot("catalog-album");
+    let _ = app.update(Message::Catalog(super::CatalogAction::Review));
+    assert!(app.reviewing_catalog_album());
+    assert!(!app.url.is_empty());
     let _ = app.update(Message::Home);
     assert_eq!(app.panel, Panel::Workspace);
     assert!(app.catalog.visible && app.catalog.search_home());
     assert!(app.catalog.query.is_empty() && app.catalog.searched.is_empty());
     assert!(app.catalog.hits().is_empty());
     assert!(app.review.is_none() && app.url.is_empty());
+}
+
+#[test]
+fn home_keeps_an_isolated_example_out_of_the_real_library() {
+    let (mut app, _) = App::new();
+    app.loading = false;
+    app.example = true;
+    app.review = Some(song_review());
+    let _ = app.update(Message::Home);
+    assert!(app.catalog.visible && app.catalog.search_home());
+    assert!(app.review.is_none());
+    assert!(app.example);
+    assert_eq!(app.update(Message::RetryStartup).units(), 0);
+}
+
+#[test]
+fn home_keeps_the_selected_review_and_download_queue() {
+    use super::{DownloadSurface, SelectionAction};
+    let (_root, desktop) = desktop();
+    let mut app = app(desktop);
+    let _ = app.update(Message::Selection(SelectionAction::ToggleCurrent));
+    let _ = app.update(Message::Toggle(1, false));
+    let edited = app.review.as_ref().unwrap().identity();
+    app.downloads.example(DownloadSurface::Page);
+    let queued = app.downloads.outstanding();
+    assert!(queued > 0);
+
+    let _ = app.update(Message::Home);
+    assert!(app.catalog.visible && app.catalog.search_home());
+    assert!(!app.downloads.is_open());
+    assert_eq!(app.downloads.outstanding(), queued);
+    assert!(app.review.is_none());
+    assert_eq!(app.selection.items.len(), 1);
+    let _ = app.update(Message::Selection(SelectionAction::Open));
+    let _ = app.update(Message::Selection(SelectionAction::Edit(
+        edited.session_id.clone(),
+    )));
+    let review = app.review.as_ref().expect("selected review");
+    assert_eq!(review.identity(), edited);
+    assert!(!review.selected.contains(&1));
 }
 
 #[test]

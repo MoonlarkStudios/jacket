@@ -171,11 +171,12 @@ impl App {
     /// Restart at the Find music screen, asking first if edits would be lost.
     pub(super) fn start_over(&mut self) -> Task<Message> {
         if self.example {
+            // A standalone example has no live session to return to.
+            let Some(previous) = self.example_previous.take() else {
+                return self.go_home();
+            };
             self.example = false;
-            match self.example_previous.take() {
-                Some(previous) => self.restore_review(previous),
-                None => self.clear_review(),
-            }
+            self.restore_review(previous);
         }
         if self.needs_standalone_save() {
             self.downloads.dismiss();
