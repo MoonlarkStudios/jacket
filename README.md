@@ -46,6 +46,8 @@ review; real downloads require an inspected source.
 
 Search YouTube Music for artists, albums, or songs as you type. Press Ctrl+K
 (Command+K on macOS) to return to search, or Down to focus the first result.
+Choose the Jacket logo to start over at **Find music**. Your selection and
+downloads are kept, and Jacket asks before discarding saved edits.
 Open an artist to browse their releases and top songs.
 
 Open an album to choose tracks and edit tags on the release page. **Other

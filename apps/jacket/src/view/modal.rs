@@ -78,7 +78,7 @@ pub(super) fn view(app: &App, compact: bool, height: f32) -> Element<'_, Message
         Panel::Settings | Panel::Access | Panel::Advanced | Panel::Appearance => 625.0,
         Panel::Selection => 630.0,
         Panel::Location => 325.0,
-        Panel::Replace | Panel::Discard | Panel::Close => 226.0,
+        Panel::Replace | Panel::Discard | Panel::StartOver | Panel::Close => 226.0,
         Panel::Crop => 640.0,
         Panel::Cover => 470.0,
         Panel::Editor if matches!(editor, Some(Kind::OutputName | Kind::PlaylistName)) => 320.0,
@@ -91,7 +91,7 @@ pub(super) fn view(app: &App, compact: bool, height: f32) -> Element<'_, Message
         .width(Length::Fill)
         .max_width(match app.panel {
             Panel::Preview => 780,
-            Panel::Replace | Panel::Discard | Panel::Close => 520,
+            Panel::Replace | Panel::Discard | Panel::StartOver | Panel::Close => 520,
             _ => 680,
         })
         .height(desired_height.min(height - 2.0 * margin))
@@ -145,6 +145,10 @@ fn panel_content(app: &App, compact: bool) -> (&'static str, Element<'_, Message
             "Discard this review?",
             explanation("This removes your saved edits. Exported files stay in their destination."),
         ),
+        Panel::StartOver => (
+            "Start over?",
+            explanation("This removes your saved edits. Exported files stay in their destination."),
+        ),
         Panel::Close if app.catalog.pending.is_some() => (
             "Stop this lookup and close?",
             explanation("Any saved review will be available when you reopen Jacket."),
@@ -196,6 +200,7 @@ fn actions(app: &App) -> Option<Element<'_, Message>> {
         ),
         Panel::Replace => ("Open link", Message::ConfirmFind, true),
         Panel::Discard => ("Discard review", Message::ConfirmReset, true),
+        Panel::StartOver => ("Discard and start over", Message::ConfirmHome, !app.busy()),
         Panel::Close if app.catalog.pending.is_some() || app.intake.is_some() => {
             ("Stop and close", Message::ConfirmClose, true)
         }
@@ -207,7 +212,7 @@ fn actions(app: &App) -> Option<Element<'_, Message>> {
     };
     let back = match app.panel {
         Panel::Options => "Back to review",
-        Panel::Replace | Panel::Discard | Panel::Close => "Keep working",
+        Panel::Replace | Panel::Discard | Panel::StartOver | Panel::Close => "Keep working",
         _ => "Cancel",
     };
     let back: Element<'_, Message> = if matches!(app.panel, Panel::Cover | Panel::SourceNotes) {
