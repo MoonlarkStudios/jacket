@@ -217,7 +217,8 @@ content. It is not affiliated with YouTube or Google.
 
 ## Install on Linux
 
-Use the x86-64 DEB for Ubuntu or Debian, or the x86-64 RPM for Fedora Workstation.
+Download the x86-64 Flatpak bundle, the DEB for Ubuntu or Debian, or the RPM
+for Fedora Workstation.
 The release notes list tested desktop versions and the RPM signing fingerprint.
 See the [Linux installation guide](docs/linux-preview.md).
 
@@ -246,7 +247,7 @@ uploads review artifacts; it does not publish a release.
 See the [macOS packaging guide](docs/packaging-macos.md) and
 [Linux packaging guide](docs/linux-preview.md) for platform prerequisites and validation.
 The [Linux release checklist](docs/releasing.md) covers testing, signing, and
-publishing the DEB and RPM.
+publishing the DEB, RPM, and Flatpak bundle.
 
 macOS Apple Silicon and Linux x86_64 are the development/CI targets. CI checks
 compilation and device-independent behavior; it does not establish interactive
